@@ -1551,6 +1551,7 @@ function installPWA(){
       <div class="sbox"><div class="snum" style="color:var(--work)" id="ai-ct-mo">0</div><div class="slbl">Mo. Times</div></div>
       <div class="sbox"><div class="snum" style="color:var(--work)" id="ai-avg-mo">0</div><div class="slbl">Mo. Avg/Day</div></div>
     </div>
+    <div id="ai-proj-overview"></div>
   </div>
 </div>
 </div>
@@ -3380,7 +3381,7 @@ function renderAiTasks(){
       onpointercancel="aiPressEnd()"
       onpointerleave="aiPressEnd()"
       onclick="aiPressClick('${t.id}')">
-      <div><div style="color:var(--text);font-weight:700">${escapeHtml(t.name)}</div><div style="font-size:11px;color:var(--muted);margin-top:2px">${sub}</div></div>
+      <div><div style="color:var(--text);font-weight:700">${escapeHtml(t.name)}</div><div style="font-size:11px;color:var(--muted);margin-top:2px">${sub}</div>${aiProjLine(t)}</div>
       <div style="font-size:18px">${cooling?'⏳':'⚡'}</div>
     </button>`;
   }).join('');
@@ -3393,6 +3394,7 @@ function renderAiTasks(){
   set('ai-tasks-today',tasks.filter(t=>(d['ai_'+t.id]||0)>0).length);
   set('ai-ct-mo',moCt);
   set('ai-avg-mo',moKeys.length?(moCt/moKeys.length).toFixed(1):0);
+  renderAiOverview();
 }
 function toggleAiTask(id){
   const task=(S.aiTasks||[]).find(t=>t.id===id);
@@ -3405,12 +3407,122 @@ function toggleAiTask(id){
   save();renderAiTasks();
   showAiCooldownModal(id);
 }
+// ── Projects per AI account: pick one when you press the button, manage the list, see how often each was used ──
+let _aiSel='',_aiManage=false;
+function aiProjStats(taskId){
+  const out={},today=tk(),mo=mk();
+  Object.keys(S.daily||{}).forEach(k=>{
+    const log=(S.daily[k]||{})['ai_'+taskId+'Log'];if(!log)return;
+    log.forEach(e=>{
+      const key=e.pid||(e.project?'n:'+e.project:'_none');
+      const o=out[key]||(out[key]={name:e.project||'',today:0,month:0,total:0,last:0});
+      o.total++;if(k===today)o.today++;if(k.startsWith(mo))o.month++;
+      if((e.ts||0)>o.last)o.last=e.ts||0;if(e.project)o.name=e.project;
+    });
+  });
+  return out;
+}
+function aiProjLine(t){
+  const ps=t.projects||[];
+  if(!ps.length)return'';
+  const names=ps.slice(0,2).map(p=>escapeHtml(p.name)).join(' · ')+(ps.length>2?' +'+(ps.length-2):'');
+  return `<div style="font-size:10px;color:var(--work);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">📁 ${names}</div>`;
+}
+function renderAiOverview(){
+  const el=document.getElementById('ai-proj-overview');if(!el)return;
+  const rows=(S.aiTasks||[]).map(t=>{
+    const ps=t.projects||[];if(!ps.length)return'';
+    const st=aiProjStats(t.id);
+    const chips=ps.map(p=>{const n=(st[p.id]||{}).total||0;return `<span style="font-size:11px;padding:3px 8px;border-radius:99px;border:1px solid var(--border);background:var(--bg3);color:var(--text)">${escapeHtml(p.name)} <b style="color:var(--work)">×${n}</b></span>`;}).join('');
+    return `<div style="padding:8px 0;border-top:1px solid var(--border)"><div style="font-size:12px;font-weight:700;color:var(--text)">${escapeHtml(t.name)}</div><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:5px">${chips}</div></div>`;
+  }).join('');
+  el.innerHTML=rows?`<div class="mlbl" style="margin:12px 14px 2px">📁 Projects by account · total uses</div><div style="padding:0 14px 10px">${rows}</div>`:'';
+}
+function aiRenderChips(id){
+  const task=(S.aiTasks||[]).find(t=>t.id===id),el=document.getElementById('ai-proj-chips');
+  if(!task||!el)return;
+  if(!task.projects||!task.projects.length){el.innerHTML='<div style="font-size:12px;color:var(--muted);padding:2px 0 4px">No projects on this account yet — add the first one below.</div>';return;}
+  const st=aiProjStats(id);
+  el.innerHTML='<div style="display:flex;flex-wrap:wrap;gap:6px">'+task.projects.map(p=>{
+    const n=(st[p.id]||{}).total||0,on=_aiSel===p.id;
+    return `<span style="display:inline-flex;align-items:center;gap:3px"><button class="plan-chip" style="margin:0;${on?'background:var(--work);color:#1a1000;border-color:var(--work);font-weight:700':''}" onclick="aiPickProject('${id}','${p.id}')">${escapeHtml(p.name)} <span style="opacity:.7">×${n}</span></button>${_aiManage?`<button class="plan-chip" style="margin:0;color:#ff4466;border-color:#ff4466" onclick="aiRemoveProject('${id}','${p.id}')">✕</button>`:''}</span>`;
+  }).join('')+'</div>';
+}
+// writes the chosen project onto the use that was just logged
+function aiRecordProject(id){
+  const task=(S.aiTasks||[]).find(t=>t.id===id);if(!task)return;
+  const log=getToday()['ai_'+id+'Log'],e=log&&log[log.length-1];if(!e)return;
+  const p=_aiSel&&(task.projects||[]).find(x=>x.id===_aiSel);
+  if(p){e.pid=p.id;e.project=p.name;task.lastProjectId=p.id;}else{delete e.pid;delete e.project;}
+  save();
+}
+function aiPickProject(id,pid,silent){
+  _aiSel=(!silent&&_aiSel===pid)?'':pid;
+  aiRecordProject(id);aiRenderChips(id);renderAiTasks();
+}
+function aiToggleManage(id){
+  _aiManage=!_aiManage;
+  const b=document.getElementById('ai-mng-btn');if(b)b.textContent=_aiManage?'Done':'Manage';
+  aiRenderChips(id);
+}
+function aiNewProject(id,inputId){
+  const task=(S.aiTasks||[]).find(t=>t.id===id),inp=document.getElementById(inputId);
+  const name=(inp&&inp.value||'').trim();if(!task||!name)return null;
+  if(!task.projects)task.projects=[];
+  let p=task.projects.find(x=>x.name.toLowerCase()===name.toLowerCase());
+  if(!p){p={id:uid(),name,created:new Date().toISOString()};task.projects.push(p);}
+  inp.value='';save();return p;
+}
+function aiAddProject(id){
+  const p=aiNewProject(id,'ai-proj-new');if(!p)return;
+  _aiSel=p.id;aiRecordProject(id);aiRenderChips(id);renderAiTasks();
+}
+function aiRemoveProject(id,pid){
+  const task=(S.aiTasks||[]).find(t=>t.id===id),p=task&&(task.projects||[]).find(x=>x.id===pid);if(!p)return;
+  const n=(aiProjStats(id)[pid]||{}).total||0;
+  if(!confirm('Remove "'+p.name+'" from '+task.name+'?'+(n?' Its '+n+' past use(s) stay in the reports.':'')))return;
+  task.projects=task.projects.filter(x=>x.id!==pid);
+  if(task.lastProjectId===pid)task.lastProjectId=null;
+  if(_aiSel===pid)_aiSel='';
+  save();aiRenderChips(id);renderAiTasks();
+}
 function showAiCooldownModal(id){
   const task=(S.aiTasks||[]).find(t=>t.id===id);
   if(!task)return;
+  if(!task.projects)task.projects=[];
   const lastT=task.lastCooldownTime||'';
-  showModal(`<h3 style="color:var(--work)">⏱ Cooldown</h3><p style="color:var(--muted);font-size:13px;margin-bottom:10px">Ready again at — e.g. next 2:00 AM or next 1:00 PM</p><input type="time" id="ai-cd-inp" value="${lastT}" style="border-color:var(--work)" autofocus><div class="mbtns" style="margin-top:14px"><button class="bcanc" onclick="saveAiCooldown('${id}',true)">No cooldown</button><button class="bconf" style="background:var(--work)" onclick="saveAiCooldown('${id}',false)">Set</button></div>`,null);
-  setTimeout(()=>document.getElementById('ai-cd-inp')?.focus(),80);
+  _aiSel='';_aiManage=false;
+  showModal(`<h3 style="color:var(--work)">⚡ ${escapeHtml(task.name)}</h3>
+  <label class="mlbl" style="display:flex;justify-content:space-between;align-items:center"><span>📁 Which project?</span><button id="ai-mng-btn" class="plan-chip" style="margin:0" onclick="aiToggleManage('${id}')">Manage</button></label>
+  <div id="ai-proj-chips"></div>
+  <div style="display:flex;gap:6px;margin:8px 0 12px"><input type="text" id="ai-proj-new" placeholder="＋ New project on this account" style="flex:1;border-color:var(--work)" onkeydown="if(event.key==='Enter'){event.preventDefault();aiAddProject('${id}')}"><button class="plan-btn pri" style="flex:0 0 auto" onclick="aiAddProject('${id}')">Add</button></div>
+  <label class="mlbl">⏱ Cooldown — ready again at</label>
+  <p style="color:var(--muted);font-size:12px;margin:0 0 6px">e.g. next 2:00 AM or next 1:00 PM</p>
+  <input type="time" id="ai-cd-inp" value="${lastT}" style="border-color:var(--work)">
+  <div class="mbtns" style="margin-top:14px"><button class="bcanc" onclick="saveAiCooldown('${id}',true)">No cooldown</button><button class="bconf" onclick="saveAiCooldown('${id}')">Save</button></div>`,null);
+  const lp=task.lastProjectId&&task.projects.find(p=>p.id===task.lastProjectId);
+  if(lp)aiPickProject(id,lp.id,true);else aiRenderChips(id);   // last-used project is pre-selected; tap it again to clear
+}
+function fmtAiWhen(ts){return new Date(ts).toLocaleDateString('en-GB',{day:'numeric',month:'short'});}
+function showAiProjectsManager(id){
+  const task=(S.aiTasks||[]).find(t=>t.id===id);if(!task)return;
+  if(!task.projects)task.projects=[];
+  const st=aiProjStats(id);
+  const rows=task.projects.map(p=>{const s=st[p.id]||{today:0,month:0,total:0,last:0};
+    return `<div style="display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--border)"><div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:700;color:var(--text);word-break:break-word">${escapeHtml(p.name)}</div><div style="font-size:11px;color:var(--muted)">today ${s.today} · this month ${s.month} · total <b style="color:var(--work)">${s.total}</b>${s.last?' · last '+fmtAiWhen(s.last):''}</div></div><button class="plan-mini" style="width:auto;padding:0 10px;height:32px;color:#ff4466;border-color:#ff4466" onclick="aiRemoveProjectMgr('${id}','${p.id}')">🗑</button></div>`;}).join('')||'<div style="font-size:13px;color:var(--muted);padding:8px 0">No projects on this account yet.</div>';
+  const others=Object.entries(st).filter(([k])=>!task.projects.some(p=>p.id===k));
+  const oth=others.length?`<div class="mlbl" style="margin-top:12px">Removed / no project</div>`+others.map(([k,s])=>`<div style="font-size:12px;color:var(--muted);padding:3px 0">${escapeHtml(s.name||'No project selected')} · ${s.total}× total · ${s.month}× this month</div>`).join(''):'';
+  showModal(`<h3 style="color:var(--work)">📁 ${escapeHtml(task.name)}</h3><div style="font-size:12px;color:var(--muted);margin-bottom:6px">Projects this account manages, and how often you used each.</div><div style="max-height:46vh;overflow-y:auto">${rows}${oth}</div>
+  <div style="display:flex;gap:6px;margin-top:10px"><input type="text" id="ai-mgr-new" placeholder="＋ Add project" style="flex:1;border-color:var(--work)" onkeydown="if(event.key==='Enter'){event.preventDefault();aiAddProjectMgr('${id}')}"><button class="plan-btn pri" style="flex:0 0 auto" onclick="aiAddProjectMgr('${id}')">Add</button></div>
+  <div class="mbtns" style="margin-top:12px"><button class="bcanc" onclick="showAiTaskMenu('${id}')">Back</button><button class="bconf" onclick="closeModal()">Done</button></div>`,null);
+}
+function aiAddProjectMgr(id){if(aiNewProject(id,'ai-mgr-new')){renderAiTasks();showAiProjectsManager(id);}}
+function aiRemoveProjectMgr(id,pid){
+  const task=(S.aiTasks||[]).find(t=>t.id===id),p=task&&(task.projects||[]).find(x=>x.id===pid);if(!p)return;
+  const n=(aiProjStats(id)[pid]||{}).total||0;
+  if(!confirm('Remove "'+p.name+'" from '+task.name+'?'+(n?' Its '+n+' past use(s) stay in the reports.':'')))return;
+  task.projects=task.projects.filter(x=>x.id!==pid);if(task.lastProjectId===pid)task.lastProjectId=null;
+  save();renderAiTasks();showAiProjectsManager(id);
 }
 function saveAiCooldown(id,skip){
   const task=(S.aiTasks||[]).find(t=>t.id===id);
@@ -3457,7 +3569,8 @@ function showAiTaskMenu(id){
   const task=(S.aiTasks||[]).find(t=>t.id===id);
   if(!task)return;
   showModal(`<h3 style="color:var(--work)">${escapeHtml(task.name)}</h3><div class="mbtns" style="flex-direction:column;gap:8px;margin-top:10px">
-    <button class="bconf" style="background:var(--work);width:100%" onclick="showAiTaskRename('${id}')">✎ Edit Name</button>
+    <button class="bconf" style="background:var(--work);width:100%" onclick="showAiProjectsManager('${id}')">📁 Projects &amp; usage</button>
+    <button class="bcanc" style="width:100%" onclick="showAiTaskRename('${id}')">✎ Edit Name</button>
     <button class="bcanc" style="width:100%;border-color:#ff4466;color:#ff4466" onclick="deleteAiTask('${id}')">🗑 Delete</button>
     <button class="bcanc" style="width:100%" onclick="closeModal()">Cancel</button>
   </div>`,null);
@@ -6634,7 +6747,7 @@ function buildAiTasksInner(d,dateKey){
       const cd=e.cooldownUntil?fmtCooldownTarget(e.cooldownUntil):'no cooldown';
       return`<div style="display:flex;gap:8px;align-items:center;padding:4px 6px;border-radius:6px;border-left:3px solid var(--work);background:var(--bg2);margin-top:3px">
         <span style="font-size:10px;color:var(--muted);min-width:42px">${clock}</span>
-        <span style="font-size:11px;color:var(--text);flex:1;word-break:break-word">${escapeHtml(name)}</span>
+        <span style="font-size:11px;color:var(--text);flex:1;word-break:break-word">${escapeHtml(name)}${e.project?' · <span style="color:var(--work)">📁 '+escapeHtml(e.project)+'</span>':''}</span>
         <span style="font-size:10px;color:var(--muted)">${cd}</span>
       </div>`;
     }).join('');

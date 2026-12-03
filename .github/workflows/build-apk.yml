@@ -62,6 +62,7 @@ jobs:
           name: OWLF APK (latest build)
           body: |
             Latest build of the OWLF Android app.
+            Build: ${{ github.sha }}
             Open this page on your phone, tap owlf.apk under Assets, then install.
           files: dist/owlf.apk
           make_latest: true

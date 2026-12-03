@@ -56,6 +56,16 @@ final class Notifs {
 
     /** Simple one-shot alert (rest over, estimate reached, ...). */
     static void postAlert(Context c, String title, String body, String tag) {
+        postAlert(c, title, body, tag, 0);
+    }
+
+    /** Take a one-shot alert down again (by the same tag it was posted with). */
+    static void cancelAlert(Context c, String tag) {
+        nm(c).cancel(tag == null ? "owlf" : tag, 2001);
+    }
+
+    /** timeoutSec <= 0 means the default of 15 minutes — an alert must never sit in the shade forever. */
+    static void postAlert(Context c, String title, String body, String tag, int timeoutSec) {
         ensureChannels(c);
         Notification n = new Notification.Builder(c, CH_ALERT)
                 .setSmallIcon(R.drawable.ic_stat_owl)
@@ -63,6 +73,7 @@ final class Notifs {
                 .setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(body))
                 .setAutoCancel(true)
+                .setTimeoutAfter((timeoutSec > 0 ? timeoutSec : 900) * 1000L)
                 .setContentIntent(openApp(c, null, null, 7))
                 .build();
         nm(c).notify(tag == null ? "owlf" : tag, 2001, n);

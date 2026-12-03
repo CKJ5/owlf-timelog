@@ -21,7 +21,8 @@ public class TimerService extends Service {
         JSONObject st = Prefs.state(c);
         JSONObject run = st.optJSONObject("running");
         if (run == null) {
-            if (running) c.stopService(new Intent(c, TimerService.class));
+            // Always stop it — the static flag can be stale if the service was started a moment ago.
+            c.stopService(new Intent(c, TimerService.class));
             Notifs.nm(c).cancel(NID);
             return;
         }
@@ -81,6 +82,20 @@ public class TimerService extends Service {
         JSONObject st = Prefs.state(this);
         JSONObject run = st.optJSONObject("running");
         if (run == null) {
+            // Started just as the timer ended: Android still requires startForeground, then we remove it again.
+            try {
+                Notifs.ensureChannels(this);
+                Notification n0 = new Notification.Builder(this, Notifs.CH_TIMER)
+                        .setSmallIcon(R.drawable.ic_stat_owl).setContentTitle("OWLF").build();
+                if (Build.VERSION.SDK_INT >= 34) {
+                    startForeground(NID, n0, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+                } else {
+                    startForeground(NID, n0);
+                }
+            } catch (Exception ignored) {
+            }
+            stopForeground(Service.STOP_FOREGROUND_REMOVE);
+            Notifs.nm(this).cancel(NID);
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -97,6 +112,7 @@ public class TimerService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        Notifs.nm(this).cancel(NID);
         super.onDestroy();
     }
 

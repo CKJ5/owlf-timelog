@@ -11,3 +11,5 @@
 - Tabs (left→right): Plan(0) Work(1) Life(2) Exercise(3) Reports(4). `goTab(i)` uses these indexes; page width is 20% of #page-container.
 - Plan blocks (`S.plan`) have `cat` = work | life | exercise (missing = work) and `sub` for life/exercise. Only work blocks feed the estimate stats (`isWorkB`). Exercise blocks auto-complete from the matching workout / rest-day core goal (`planSyncExercise`).
 - Plan tab optimiser = `planInsights(date)`; track record = `renderPlanHistory()` (reuses `teEntries` from the time editor).
+- Alerts: every `sendNotif(..., tag)` is tracked; take it down with `clearNotif(tag)` the moment its reason ends, and add new tags to `reconcileNotifs()`. Native alerts expire after 15 min by default (`timeout` param). Native side: `OwlfN.cancel({tag})`, `OwlfN.cancelReminder({id})`.
+- Progression (Exercise tab → "Progress & overload"): `pgNext(exId)` = double progression target, `pgTrend(exId)` = up/flat/plateau/down from estimated 1RM, `pgWeekly()` = hard sets per muscle per week, deload state in `S.pgDeload`. Per-lift `repMin/repMax/step` live on the exercise-library entry.

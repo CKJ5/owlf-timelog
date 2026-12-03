@@ -144,7 +144,7 @@ async function syncToFirestore(){
     const yesterday=yd();
     const dayData=S.daily[today]||{};
     
-    const meta={workStreak:S.work.streak||0,sleepStreak:S.life.sleepStreak||0,exStreak:S.exercise.streak||0,workMin:S.workMin||180,sleepTarget:S.sleepTarget||7,exTarget:S.exTarget||100,medalTarget:S.medalTarget||25,projectTypes:S.projectTypes||[],uiStyle:S.uiStyle||'owlf',weekStart:S.weekStart||0,ratioSelections:S.ratioSelections||{},recentSessions:S.recentSessions||[],aiTasks:S.aiTasks||[],urgentAfter:S.urgentAfter||'10:00',exRuleFrom:S.exRuleFrom||null};
+    const meta={workStreak:S.work.streak||0,sleepStreak:S.life.sleepStreak||0,exStreak:S.exercise.streak||0,workMin:S.workMin||180,sleepTarget:S.sleepTarget||7,exTarget:S.exTarget||100,medalTarget:S.medalTarget||25,projectTypes:S.projectTypes||[],uiStyle:S.uiStyle||'owlf',weekStart:S.weekStart||0,ratioSelections:S.ratioSelections||{},recentSessions:S.recentSessions||[],aiTasks:S.aiTasks||[],urgentAfter:S.urgentAfter||'10:00',exRuleFrom:S.exRuleFrom||null,pgDeload:S.pgDeload||null};
     const batch=db.batch();
     batch.set(db.doc(`users/${_uid}/days/${today}`),{...dayData,_ts:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
     // Also sync yesterday in case heavy/sleep sessions crossed midnight
@@ -406,6 +406,7 @@ async function restoreFromFirestore(){
       if(m.aiTasks)S.aiTasks=m.aiTasks;
       if(m.urgentAfter)S.urgentAfter=m.urgentAfter;
       if(m.exRuleFrom&&(!S.exRuleFrom||m.exRuleFrom<S.exRuleFrom))S.exRuleFrom=m.exRuleFrom;
+      if(m.pgDeload&&(!S.pgDeload||m.pgDeload.from>S.pgDeload.from))S.pgDeload=m.pgDeload;
     }
     // Restore all days
     const days=await db.collection(`users/${_uid}/days`).get();
@@ -1816,6 +1817,10 @@ function installPWA(){
   </div>
 </div>
 
+<div class="card" id="pg-card">
+  <div class="card-hdr"><span class="card-lbl" style="color:var(--ex)">📈 Progress &amp; overload</span><button class="set-tgt-btn" onclick="showPgGuide()">How it works</button></div>
+  <div id="pg-body"></div>
+</div>
 
 </div>
 
@@ -2170,6 +2175,7 @@ function save(){
   const compressed=LZString.compress(json);
   localStorage.setItem(KEY, compressed.length<json.length ? compressed : json);
   if(NATIVE&&typeof nativeSaveHook==='function')nativeSaveHook();
+  clearTimeout(save._rc);save._rc=setTimeout(reconcileNotifs,700);
 }
 
 
@@ -2305,12 +2311,19 @@ function requestNotifPerm(){
 
 
   
-function sendNotif(title,body,tag){
-  if(NATIVE&&typeof OwlfN!=='undefined'&&OwlfN){OwlfN.notify({title,body,tag}).catch(()=>{});return;}
+// Every alert we post is remembered by tag, so it can be taken down again the moment it stops being true.
+const _sentTags=new Set(),_webNotifs={};
+function sendNotif(title,body,tag,opts){
+  if(tag)_sentTags.add(tag);
+  const timeout=(opts&&opts.timeout)||0;
+  if(NATIVE&&typeof OwlfN!=='undefined'&&OwlfN){OwlfN.notify({title,body,tag,timeout}).catch(()=>{});return;}
   if(!('Notification' in window)||Notification.permission!=='granted')return;
   // Try direct notification first (works reliably on all platforms)
   try{
-    new Notification(title,{body,tag,icon:'./icon-192.png',requireInteraction:false,silent:true});
+    if(tag&&_webNotifs[tag]){try{_webNotifs[tag].close();}catch(e){}}
+    const n=new Notification(title,{body,tag,icon:'./icon-192.png',requireInteraction:false,silent:true});
+    if(tag)_webNotifs[tag]=n;
+    setTimeout(()=>{try{n.close();}catch(e){}},(timeout||900)*1000);
     return;
   }catch(e){}
   // Fallback to SW (for platforms that require it)
@@ -2323,6 +2336,28 @@ function sendNotif(title,body,tag){
 
 
   
+function clearNotif(tag){
+  if(!tag)return;
+  _sentTags.delete(tag);
+  if(NATIVE&&typeof OwlfN!=='undefined'&&OwlfN&&OwlfN.cancel){try{OwlfN.cancel({tag}).catch(()=>{});}catch(e){}}
+  try{if(_webNotifs[tag]){_webNotifs[tag].close();delete _webNotifs[tag];}}catch(e){}
+  try{if(window._swReg&&window._swReg.active)window._swReg.active.postMessage({type:'CLEAR',tag});}catch(e){}
+}
+function cancelReminderNative(id){
+  if(NATIVE&&typeof OwlfN!=='undefined'&&OwlfN&&OwlfN.cancelReminder){try{OwlfN.cancelReminder({id}).catch(()=>{});}catch(e){}}
+}
+// Safety net: take down any alert whose reason has ended (runs on save, on returning to the app, every 5 min)
+function reconcileNotifs(){
+  try{
+    const act=getActiveList();
+    if(!act.length)clearNotif('owlf-active');
+    if(!(activeWorkout()&&_rest))clearNotif('owlf-rest');
+    if(!ENT_TYPES.some(t=>S.active&&S.active['ent_'+t])){clearNotif('owlf-ent-warn');clearNotif('owlf-ent-over');}
+    const running=new Set(Object.values(S.active||{}).filter(a=>a&&a.planId).map(a=>a.planId));
+    [..._sentTags].filter(t=>t.startsWith('plan-over-')&&!running.has(t.slice(10))).forEach(clearNotif);
+  }catch(e){console.warn('reconcileNotifs',e);}
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')reconcileNotifs();});
 function updateNotifBtnUI(){
   const btn=document.getElementById('notif-perm-btn');
   if(!btn)return;
@@ -2382,6 +2417,8 @@ function updateActiveNotifications(){
     banner.style.display='none';
     itemsEl.innerHTML='';
   }
+  if(!active.length)clearNotif('owlf-active');
+  reconcileNotifs();
   // System notification every 5 min
   if(active.length&&!NATIVE){sendNotif('OWLF Active','Tracking: '+active.map(a=>a.label).join(', '),'owlf-active');}
   pushNative();
@@ -2603,7 +2640,7 @@ function stopWork(type,startTs){
   const ptype=S.active['w_'+type]?.ptype||'';
   const _pid=S.active['w_'+type]?.planId||null;
   S.sessions[dKey].push({type,proj,ptype,dur:net,wasted:wst,ts:new Date(endMs).toISOString(),start:new Date(startMs).toISOString(),...(_pid?{planId:_pid}:{})});
-  if(_pid)finishPlanBlock(_pid,startMs,wst,_pausedMin,endMs);
+  if(_pid){finishPlanBlock(_pid,startMs,wst,_pausedMin,endMs);clearNotif('plan-over-'+_pid);}
   delete S.active['w_'+type];
   console.log('stopping, active after delete:', JSON.stringify(S.active)); // ← ADD
   if(window._swReg?.active)window._swReg.active.postMessage({type:'CLEAR',tag:'owlf-work'});
@@ -2883,6 +2920,7 @@ function deletePlanBlock(id){
 }
 function startPlanBlock(id){
   const b=liveItems(S.plan).find(x=>x.id===id);if(!b)return;
+  cancelReminderNative('plan:'+b.id+':'+b.date+b.pStart);clearNotif('plan-over-'+b.id);
   if(planCat(b)==='life'){planMarkDone(id);return;}
   if(planCat(b)==='exercise'){planOpenWorkout(id);return;}
   const type=b.wtype||'design';
@@ -2909,7 +2947,7 @@ function isUrgentNew(date){return date===tk()&&tsToMytMin(Date.now())>=urgentCut
 function pausePlanBlock(id){
   const type=WTYPES.find(t=>S.active['w_'+t]&&S.active['w_'+t].planId===id);if(!type)return;
   const a=S.active['w_'+type];
-  a.type=type;a.pausedAt=nowTs();
+  a.type=type;a.pausedAt=nowTs();clearNotif('plan-over-'+id);
   S.active['wp_'+id]=a;delete S.active['w_'+type];
   if(window._swReg?.active)window._swReg.active.postMessage({type:'CLEAR',tag:'owlf-work'});
   save();updateWorkUI();syncActiveToFirestore();plannerChanged();
@@ -3184,7 +3222,7 @@ function nextPlanText(){
 function pushNative(force){
   if(!NATIVE||!OwlfN)return;
   try{
-    const list=getActiveList(),d=getToday(),first=list[0];
+    const list=getActiveList().filter(a=>!(a.ref==='workout'&&Date.now()-a.start>16*3600*1000)),d=getToday(),first=list[0];
     const st={running:first?{label:first.label,start:first.start,ref:first.ref||'other'}:null,count:list.length,
       workMin:(d.design||0)+(d.games||0)+(d.clients||0),workTarget:S.workMin||0,exTotal:d.exTotal||0,exTarget:S.exTarget||0,next:nextPlanText()};
     const sig=JSON.stringify(st);
@@ -3617,6 +3655,7 @@ function logSleepWake(type){
   showModal(`<h3 style="color:var(--life)">${label}</h3>${hint}<label class="mlbl">Time</label><input type="time" id="sw-t" value="${def}" style="border-color:var(--life)"><div class="mbtns"><button class="bcanc" onclick="closeModal()">Cancel</button><button class="bconf blife" onclick="saveSleepWake('${type}')">Save</button></div>`,null);
 }
 function saveSleepWake(type){
+  clearNotif('owlf-sleep');
   const t=document.getElementById('sw-t').value;
   if(type==='wake'){
     const d=getToday();d.wakeTime=t;
@@ -3746,7 +3785,9 @@ function toggleEnt(type){
     d['ent'+cap+'Sessions']=(d['ent'+cap+'Sessions']||0)+1;
     if(!d['ent'+cap+'Log'])d['ent'+cap+'Log']=[];
     if(el>0)d['ent'+cap+'Log'].push({dur:el,end:nowTs()});
-    delete S.active['ent_'+type];save();updateLifeUI();
+    delete S.active['ent_'+type];
+    if(!ENT_TYPES.some(t=>S.active['ent_'+t])){clearNotif('owlf-ent-warn');clearNotif('owlf-ent-over');}
+    save();updateLifeUI();
     syncActiveToFirestore();
   } else {
     const icons={play:'🎮',show:'📺',outdoor:'🌿',clean:'🧹',laydown:'🛋️',date:'💕'};
@@ -4138,21 +4179,21 @@ function wkFinishConfirm(){
     S.routines.push({id:uid(),name:name||'Routine '+fmtDueDate(w.date),items:w.exercises.map(en=>({exId:en.exId,sets:Math.max(1,en.sets.filter(s=>s.type!=='W').length)})),deleted:false,created:new Date().toISOString(),updated:Date.now()});
     if(typeof syncExMeta==='function')setTimeout(syncExMeta,300);
   }
-  _rest=null;wkSave(w,true);
-  closeModal();closeWorkoutView();updateExUI();
+  _rest=null;clearNotif('owlf-rest');wkSave(w,true);
+  closeModal();closeWorkoutView();updateExUI();updateActiveNotifications();
   toast('✅ Workout saved',name||'Workout',fmt(Math.round((w.end-w.start)/60000))+' · '+wkStats(w).sets+' sets');
 }
 function wkCancel(){showModal(`<h3 style="color:#e0524d">Discard workout?</h3><p style="font-size:13px;color:var(--muted);margin-bottom:12px">Everything logged in this workout will be removed.</p><div class="mbtns"><button class="bcanc" onclick="closeModal()">Keep</button><button class="bconf" style="background:#e0524d" onclick="wkCancelConfirm()">Discard</button></div>`,null);}
 function wkCancelConfirm(){
   const w=activeWorkout();if(!w){closeModal();return;}
-  w.deleted=true;_rest=null;wkSave(w,true);
-  closeModal();closeWorkoutView();updateExUI();
+  w.deleted=true;_rest=null;clearNotif('owlf-rest');wkSave(w,true);
+  closeModal();closeWorkoutView();updateExUI();updateActiveNotifications();
 }
 // ---- rest timer ----
 let _rest=null;
-function startRest(sec){if(!sec)return;_rest={until:Date.now()+sec*1000,total:sec};renderRest();}
+function startRest(sec){if(!sec)return;clearNotif('owlf-rest');_rest={until:Date.now()+sec*1000,total:sec};renderRest();}
 function restAdd(n){if(_rest){_rest.until+=n*1000;_rest.total+=n;if(_rest.until<=Date.now())_rest=null;renderRest();}}
-function restSkip(){_rest=null;renderRest();}
+function restSkip(){_rest=null;clearNotif('owlf-rest');renderRest();}
 function renderRest(){
   const el=document.getElementById('wk-rest');if(!el)return;
   if(!_rest){el.innerHTML='';el.style.display='none';return;}
@@ -4167,7 +4208,7 @@ setInterval(()=>{
   if(_rest){
     if(_rest.until<=Date.now()){
       _rest=null;try{navigator.vibrate&&navigator.vibrate([200,100,200]);}catch(e){}
-      sendNotif('⏱ Rest over','Next set — you got this.','owlf-rest');
+      if(document.visibilityState!=='visible')sendNotif('⏱ Rest over','Next set — you got this.','owlf-rest',{timeout:90});
     }
     renderRest();
   }
@@ -4203,7 +4244,7 @@ function renderWorkout(){
       return `<div class="wk-set${s.done?' done':''}" style="grid-template-columns:${cols}"><button class="wk-sn t-${s.type}" onclick="wkSetMenu(${i},${j})">${lbl}</button><button class="wk-prev" onclick="wkFillPrev(${i},${j})">${pv?fmtSet(pv,kind):'—'}</button>${inW}${inR}${inT}<button class="wk-ck" onclick="wkToggleSet(${i},${j})">✓</button></div>${s.done&&s.pr&&s.pr.length?`<div class="wk-pr">🏆 PR · ${s.pr.join(' · ')}</div>`:''}`;
     }).join('');
     return `<div class="wk-ex"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="wk-ex-name" onclick="showExHistory('${en.exId}')">${escapeHtml(lib.name)}</span><button class="plan-mini" onclick="wkExMenu(${i})">⋯</button></div>
-      ${en.target?`<div style="font-size:12px;font-weight:700;color:var(--ex);margin:3px 0 0">🎯 ${en.sets.filter(x=>x.type!=='W').length} × ${escapeHtml(en.target)}${en.restSec?` · rest ${en.restSec}s`:''}</div>`:''}<div style="font-size:10px;color:var(--muted);margin:2px 0 6px">${[lib.muscle,lib.equip].filter(Boolean).join(' · ')}${last?' · Last: '+last.sets.filter(s=>s.type!=='W').slice(0,4).map(s=>fmtSet(s,kind)).join(', '):''}</div>
+      ${en.target?`<div style="font-size:12px;font-weight:700;color:var(--ex);margin:3px 0 0">🎯 ${en.sets.filter(x=>x.type!=='W').length} × ${escapeHtml(en.target)}${en.restSec?` · rest ${en.restSec}s`:''}</div>`:''}${pgTargetLine(en,w,i)}<div style="font-size:10px;color:var(--muted);margin:2px 0 6px">${[lib.muscle,lib.equip].filter(Boolean).join(' · ')}${last?' · Last: '+last.sets.filter(s=>s.type!=='W').slice(0,4).map(s=>fmtSet(s,kind)).join(', '):''}</div>
       ${en.note?`<div style="font-size:11px;color:var(--muted);font-style:italic;margin-bottom:6px">📝 ${escapeHtml(en.note)}</div>`:''}
       ${head}${rows}<button class="plan-btn" style="width:100%;margin-top:6px;padding:8px" onclick="wkAddSet(${i})">＋ Add set</button></div>`;
   }).join('');
@@ -4333,6 +4374,8 @@ function showExEdit(id,ret){
    <label class="mlbl">Name</label><input type="text" id="xe-name" value="${escapeHtml(x?x.name:'')}" placeholder="e.g. Cable Crossover" style="border-color:var(--ex)">
    <div style="display:flex;gap:8px"><div style="flex:1;min-width:0"><label class="mlbl">Muscle</label><select id="xe-muscle">${opt(MUSCLES,x&&x.muscle)}</select></div><div style="flex:1;min-width:0"><label class="mlbl">Equipment</label><select id="xe-equip">${opt(EQUIPS,x&&x.equip)}</select></div></div>
    <label class="mlbl">How do you record it?</label><select id="xe-kind">${Object.keys(KINDS).map(k=>`<option value="${k}"${x&&x.kind===k?' selected':''}>${KINDS[k]}</option>`).join('')}</select>
+   <label class="mlbl">Progression: rep range &amp; weight step (blank = automatic)</label>
+   <div style="display:flex;gap:8px"><input type="number" id="xe-rmin" value="${x&&x.repMin?x.repMin:''}" placeholder="min reps" min="1" max="50" style="flex:1;min-width:0"><input type="number" id="xe-rmax" value="${x&&x.repMax?x.repMax:''}" placeholder="max reps" min="1" max="60" style="flex:1;min-width:0"><input type="number" id="xe-step" value="${x&&x.step?fmtW(x.step):''}" placeholder="step (${wUnit()})" step="any" min="0" style="flex:1;min-width:0"></div>
    <label class="mlbl">Default rest (seconds, 0 = app default)</label><input type="number" id="xe-rest" value="${x&&x.restSec?x.restSec:''}" min="0" max="900">
    <label class="mlbl">Quick-snack amount (adds a one-tap button on the Exercise page; 0 = none)</label><input type="number" id="xe-snack" value="${x&&x.snackN?x.snackN:''}" min="0" max="999" placeholder="e.g. 12">
    <div class="mbtns" style="margin-top:12px"><button class="bcanc" onclick="exEditBack('${ret||'browse'}')">Cancel</button><button class="bconf" style="background:var(--ex);color:#001a19" onclick="saveExEdit('${id||''}','${ret||'browse'}')">Save</button></div>
@@ -4343,7 +4386,7 @@ function exEditBack(ret,sel){showPicker(ret,_pk.ctx,sel);}
 function saveExEdit(id,ret){
   const name=(document.getElementById('xe-name').value||'').trim();
   if(!name){alert('Give the exercise a name.');return;}
-  const f={name,muscle:document.getElementById('xe-muscle').value,equip:document.getElementById('xe-equip').value,kind:document.getElementById('xe-kind').value,restSec:Math.max(0,parseInt(document.getElementById('xe-rest').value)||0),snackN:Math.max(0,parseInt(document.getElementById('xe-snack').value)||0)};
+  const f={name,muscle:document.getElementById('xe-muscle').value,equip:document.getElementById('xe-equip').value,kind:document.getElementById('xe-kind').value,restSec:Math.max(0,parseInt(document.getElementById('xe-rest').value)||0),repMin:Math.max(0,parseInt(document.getElementById('xe-rmin').value)||0),repMax:Math.max(0,parseInt(document.getElementById('xe-rmax').value)||0),step:Math.max(0,fromDisp(parseFloat(document.getElementById('xe-step').value)||0)),snackN:Math.max(0,parseInt(document.getElementById('xe-snack').value)||0)};
   let x=id?exById(id):null;
   if(x)Object.assign(x,f);else{x={id:uid(),legacyKey:null,fav:false,note:'',archived:false,created:new Date().toISOString(),...f};S.exLib.push(x);}
   x.updated=Math.max(Date.now(),(x.updated||0)+1);
@@ -4842,6 +4885,7 @@ function completeTodo(id){
   const t=(S.todos||[]).find(x=>x.id===id);
   if(!t)return;
   normTodo(t);
+  cancelReminderNative('todo:'+t.id+':'+t.due);
   const today=tk();
   if(t.repeat){
     const r=t.repeat;let nd;
@@ -5227,6 +5271,7 @@ function updateExUI(){
   const cardioDurMo=document.getElementById('cardio-dur-mo');if(cardioDurMo)cardioDurMo.textContent=fmt(moCardio);
   const cardioAvg=document.getElementById('cardio-avg-mo');if(cardioAvg)cardioAvg.textContent=fmt(moKeys2.length?Math.round(moCardio/moKeys2.length):0);
   if(typeof renderWkHome==='function'){renderWkHome();renderWkMuscle();}
+  try{renderPgCard();}catch(e){console.warn('renderPgCard',e);}
 
   updateTopStreak();
 }
@@ -5830,6 +5875,221 @@ function renderPlanHistory(){
   days.innerHTML=keys.map(histDayHtml).join('');
 }
 document.addEventListener('DOMContentLoaded',()=>{try{const c=container();c.style.transition='none';goTab(1);requestAnimationFrame(()=>requestAnimationFrame(()=>{c.style.transition='';}));}catch(e){console.warn(e);}});
+
+// ═══ PROGRESSIVE OVERLOAD — are you improving, and what to do next ═══
+// Method: double progression. Work inside a rep range; when EVERY set reaches the top of the range, add weight and drop back to the bottom.
+// Judge progress by estimated 1RM (weight × reps combined) per lift, and by weekly hard sets per muscle.
+const PG_STEP={Barbell:2.5,Dumbbell:2,Machine:2.5,Cable:2.5,Kettlebell:4,Band:0,Bodyweight:2.5,Other:2.5};
+const PG_MAIN=['Chest','Back','Shoulders','Biceps','Triceps','Quads','Hamstrings','Glutes','Calves'];
+function pgRange(x){
+  if(x&&x.repMin>0&&x.repMax>=x.repMin)return[x.repMin,x.repMax];
+  if(x&&(x.muscle==='Calves'||x.muscle==='Forearms'))return[10,15];
+  if(x&&x.equip==='Barbell'&&['Quads','Back','Chest','Hamstrings','Glutes'].includes(x.muscle))return[6,10];
+  return[8,12];
+}
+const pgStep=x=>(x&&x.step>0)?x.step:((x&&PG_STEP[x.equip]!=null)?PG_STEP[x.equip]:2.5);
+const pgWork=s=>s&&s.done&&s.type!=='W';
+const pgDeloadOn=()=>!!(S.pgDeload&&tk()>=S.pgDeload.from&&tk()<=S.pgDeload.to);
+function pgSessions(exId,excl){
+  return exSessions(exId,excl).map(s=>({...s,ws:s.sets.filter(t=>t.type!=='W')})).filter(s=>s.ws.length);
+}
+function pgMetric(x,s){
+  const ws=s.ws,k=x.kind;
+  if(k==='time')return Math.max(...ws.map(t=>t.t||0));
+  if(k==='br')return Math.max(...ws.map(t=>t.r||0));
+  const e=Math.max(0,...ws.map(t=>e1rm(t.w,t.r)||0));
+  return e>0?e:Math.max(...ws.map(t=>t.r||0));
+}
+function pgTrend(exId){
+  const x=exById(exId),ses=pgSessions(exId).slice(0,12).reverse();
+  const vals=ses.map(s=>pgMetric(x,s));
+  if(ses.length<3)return{status:'new',vals,n:ses.length};
+  const rec=vals.slice(-3),prior=vals.slice(-6,-3),rb=Math.max(...rec);
+  let st;
+  if(prior.length){
+    const pb=Math.max(...prior);
+    st=rb>=pb*1.02?'up':'flat';
+    if(vals.length>=4){
+      const earlier=Math.max(...vals.slice(0,-2)),recentAvg=(vals[vals.length-1]+vals[vals.length-2])/2;
+      if(recentAvg<earlier*.95)st='down';
+    }
+  }else st=vals[vals.length-1]>=vals[0]*1.02?'up':(vals[vals.length-1]<vals[0]*.95?'down':'flat');
+  const best=Math.max(...vals),since=vals.length-1-vals.indexOf(best);
+  if(ses.length>=5&&since>=4&&st==='flat')st='plateau';
+  return{status:st,vals,n:ses.length,best,since,first:vals[0],last:vals[vals.length-1]};
+}
+// What to aim for next time on one lift
+function pgNext(exId,excl){
+  const x=exById(exId);if(!x)return null;
+  const ses=pgSessions(exId,excl);if(!ses.length)return null;
+  const k=x.kind,[lo,hi]=pgRange(x),step=pgStep(x),last=ses[0],u=wUnit(),dl=pgDeloadOn();
+  const tr=pgTrend(exId);
+  const out=(o)=>Object.assign({W:0,lo:0,hi:0,action:'hold',ico:'＝',col:'var(--muted)'},o);
+  if(k==='time'){
+    const best=Math.max(...last.ws.map(t=>t.t||0));if(!best)return null;
+    const t=dl?Math.round(best*.7/5)*5:Math.max(best+5,Math.round(best*1.1/5)*5);
+    return out({text:t+'s hold',reason:dl?'Deload: easy hold, stay fresh.':'Last best '+best+'s → add ~10%.',action:dl?'deload':'up',ico:dl?'🛌':'▲',col:dl?'#e0a030':'#3fa66b'});
+  }
+  const hasW=ws=>ws.some(t=>t.w>0);
+  if(k==='br'||!hasW(last.ws)){
+    const reps=last.ws.map(t=>t.r||0),mn=Math.min(...reps),mx=Math.max(...reps);
+    if(dl)return out({text:Math.max(1,Math.round(mx*.6))+' reps/set',reason:'Deload: ~60% of your reps, stop well short of failure.',action:'deload',ico:'🛌',col:'#e0a030'});
+    if(mn>=30||(mn>=hi+8))return out({text:'add load or a harder variation',reason:'You can do '+mn+'+ reps on every set — reps alone no longer overload the muscle.',action:'up',ico:'▲',col:'#3fa66b'});
+    return out({text:(mn+1)+'+ reps on every set',reason:'Last: '+reps.join(', ')+'. Beat your weakest set by one rep.',action:'hold',ico:'＝',col:'var(--ex)'});
+  }
+  const ws=last.ws.filter(t=>t.w>0&&t.r>0);if(!ws.length)return null;
+  const W=Math.max(...ws.map(t=>t.w)),top=ws.filter(t=>t.w>=W*.95),reps=top.map(t=>t.r),mn=Math.min(...reps),mx=Math.max(...reps);
+  const round=v=>step>0?Math.max(step,Math.round(v/step)*step):v;
+  if(dl){const Wd=round(W*.9);return out({W:Wd,lo,hi:lo+2,text:fmtW(Wd)+u+' × '+lo+'–'+(lo+2),reason:'Deload: ~90% weight, ~60% of your usual sets, leave 3+ reps in reserve.',action:'deload',ico:'🛌',col:'#e0a030'});}
+  if(mn>=hi){
+    const Wn=step>0?W+step:W;
+    return out({W:Wn,lo,hi:Math.min(hi,lo+2),text:fmtW(Wn)+u+' × '+lo+'–'+Math.min(hi,lo+2),reason:'Every set hit '+hi+'+ at '+fmtW(W)+u+' → add weight, restart the rep range.',action:'up',ico:'▲',col:'#3fa66b'});
+  }
+  if(mn<lo){
+    const prev=ses[1],prevLow=prev&&Math.min(...prev.ws.filter(t=>t.w>=W*.95&&t.r>0).map(t=>t.r))<lo;
+    if(prevLow){let Wn=step>0?Math.max(step,Math.floor(W*.925/step)*step):W*.925;if(Wn>=W&&step>0)Wn=Math.max(step,W-step);return out({W:Wn,lo,hi:lo+2,text:fmtW(Wn)+u+' × '+lo+'–'+(lo+2),reason:'Under '+lo+' reps two sessions running → drop ~7% and rebuild.',action:'down',ico:'▼',col:'#e0524d'});}
+    return out({W,lo,hi:lo,text:fmtW(W)+u+' × '+lo+'+',reason:'Below '+lo+' reps last time ('+reps.join(', ')+') — repeat the weight and reach '+lo+'+ on every set.',action:'hold',ico:'＝',col:'var(--ex)'});
+  }
+  const goal=Math.min(mn+1,hi);
+  return out({W,lo:goal,hi:Math.min(mx+1,hi),text:fmtW(W)+u+' × '+goal+'+',reason:'Last: '+reps.join(', ')+'. Same weight — add a rep to your weakest set (goal '+hi+')'+(tr.status==='plateau'?'. Plateau: also try +1 set.':'.'),action:'hold',ico:'＝',col:'var(--ex)'});
+}
+function pgTargetLine(en,w,i){
+  const nx=pgNext(en.exId,w.id);if(!nx)return'';
+  return `<div style="font-size:11px;margin:4px 0 2px;line-height:1.5"><span style="font-weight:700;color:${nx.col}">${nx.ico} ${escapeHtml(nx.text)}</span> <span style="color:var(--muted)">${escapeHtml(nx.reason)}</span>${nx.W>0?` <button class="plan-chip" style="margin:0 0 0 4px" onclick="wkFillTarget(${i})">Fill</button>`:''}</div>`;
+}
+function wkFillTarget(i){
+  const w=activeWorkout();if(!w)return;
+  const en=w.exercises[i];if(!en)return;
+  const nx=pgNext(en.exId,w.id);if(!nx||!(nx.W>0))return;
+  en.sets.filter(s=>s.type!=='W'&&!s.done).forEach(s=>{s.w=nx.W;if(nx.lo)s.r=nx.lo;});
+  wkSave(w);renderWorkout();
+}
+// weekly hard sets per muscle
+function pgWeekly(weeks){
+  const cur=weekKey(tk()),keys=Array.from({length:weeks},(_,i)=>weekKey(addDaysKey(cur,-7*i)));
+  const map={};
+  liveW().forEach(w=>{
+    if(w.snack)return;const wk=weekKey(w.date);if(!keys.includes(wk))return;
+    (w.exercises||[]).forEach(en=>{
+      const x=exById(en.exId);if(!x||!x.muscle)return;
+      const n=(en.sets||[]).filter(pgWork).length;if(!n)return;
+      (map[x.muscle]=map[x.muscle]||{})[wk]=((map[x.muscle]||{})[wk]||0)+n;
+    });
+  });
+  return{keys,map,cur};
+}
+function pgLifts(){
+  const from=addDaysKey(tk(),-90),ids=new Set();
+  liveW().forEach(w=>{if(w.snack||w.date<from)return;(w.exercises||[]).forEach(en=>{if((en.sets||[]).some(pgWork))ids.add(en.exId);});});
+  return[...ids].map(id=>({id,x:exById(id),t:pgTrend(id)})).filter(o=>o.x);
+}
+function pgVerdict(lifts){
+  const ev=lifts.filter(o=>o.t.n>=3);
+  const c={up:0,flat:0,plateau:0,down:0};ev.forEach(o=>{c[o.t.status]=(c[o.t.status]||0)+1;});
+  const vol=(a,b)=>{let v=0;liveW().forEach(w=>{if(w.snack||w.date<a||w.date>b)return;(w.exercises||[]).forEach(en=>(en.sets||[]).forEach(s=>{if(pgWork(s))v+=(s.w||0)*(s.r||0);}));});return v;};
+  const t=tk(),v1=vol(addDaysKey(t,-27),t),v0=vol(addDaysKey(t,-55),addDaysKey(t,-28));
+  const dv=v0>0?(v1-v0)/v0:null;
+  let ico='🌱',head,sub;
+  if(ev.length<3){head='Not enough data yet';sub='Log each lift for at least 3 sessions and the trend will appear here.';}
+  else if(c.down>=2&&c.down>=c.up){ico='⚠️';head='Performance is slipping';sub=c.down+' lifts are down — usually fatigue, too little food/sleep, or too much volume. Consider a deload week.';}
+  else if(c.up>=ev.length*.5){ico='📈';head='You are progressing';sub=c.up+' of '+ev.length+' lifts are trending up. Keep adding reps, then weight.';}
+  else if((c.plateau+c.flat)>=ev.length*.5){ico='➡️';head='Mostly plateaued';sub=(c.plateau+c.flat)+' of '+ev.length+' lifts are flat. Check weekly sets below, add 1–2 sets to lagging muscles, and make sure you eat and sleep enough.';}
+  else{ico='📊';head='Mixed picture';sub=c.up+' up · '+c.flat+' flat · '+c.plateau+' plateau · '+c.down+' down.';}
+  return{ico,head,sub,c,dv,ev:ev.length};
+}
+function pgSpark(vals){
+  if(vals.length<2)return'';
+  const W=64,H=20,mn=Math.min(...vals),mx=Math.max(...vals),r=(mx-mn)||1;
+  const pts=vals.map((v,i)=>(i*(W-4)/(vals.length-1)+2).toFixed(1)+','+(H-2-(v-mn)/r*(H-4)).toFixed(1)).join(' ');
+  const last=pts.split(' ').pop().split(',');
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:64px;height:20px;flex-shrink:0"><polyline points="${pts}" fill="none" stroke="var(--ex)" stroke-width="1.6" stroke-linejoin="round"/><circle cx="${last[0]}" cy="${last[1]}" r="2.2" fill="var(--ex)"/></svg>`;
+}
+const PG_BADGE={up:['📈','Up','#3fa66b'],flat:['➡️','Flat','var(--muted)'],plateau:['⏸','Plateau','#e0a030'],down:['📉','Down','#e0524d'],new:['🌱','New','var(--muted)']};
+function pgNeedDeload(lifts){
+  if(pgDeloadOn())return null;
+  const ev=lifts.filter(o=>o.t.n>=4),down=ev.filter(o=>o.t.status==='down').length,pl=ev.filter(o=>o.t.status==='plateau').length;
+  if(down>=2)return down+' lifts are trending down';
+  if(pl>=3)return pl+' lifts have plateaued';
+  const first=liveW().filter(w=>!w.snack&&w.end).map(w=>w.date).sort()[0];
+  const since=S.pgDeload?S.pgDeload.to:first;
+  if(since&&since<=addDaysKey(tk(),-42)){
+    const wk=new Set(liveW().filter(w=>!w.snack&&w.end&&w.date>=addDaysKey(tk(),-28)).map(w=>weekKey(w.date)));
+    if(wk.size>=3)return 'it has been 6+ weeks of hard training without a lighter week';
+  }
+  return null;
+}
+function pgStartDeload(){S.pgDeload={from:tk(),to:addDaysKey(tk(),6)};save();syncExMetaSoon();renderPgCard();}
+function pgEndDeload(){S.pgDeload={from:addDaysKey(tk(),-7),to:addDaysKey(tk(),-1)};save();syncExMetaSoon();renderPgCard();}
+function renderPgCard(){
+  const el=document.getElementById('pg-body');if(!el)return;
+  const lifts=pgLifts(),vd=pgVerdict(lifts),u=wUnit();
+  let h='';
+  // 1. verdict
+  const dvTxt=vd.dv==null?'':` · volume load ${vd.dv>=0?'+':''}${Math.round(vd.dv*100)}% vs the previous 4 weeks`;
+  h+=`<div style="padding:10px 12px;border-radius:12px;border:1px solid var(--border);background:var(--bg3);margin-bottom:10px"><div style="font-size:15px;font-weight:700;color:var(--text)">${vd.ico} ${vd.head}</div><div style="font-size:12px;color:var(--muted);line-height:1.5;margin-top:3px">${vd.sub}${dvTxt}</div></div>`;
+  // deload
+  if(pgDeloadOn()){
+    h+=`<div style="padding:10px 12px;border-radius:12px;border:1px solid #e0a030;margin-bottom:10px"><div style="font-size:13px;font-weight:700;color:#e0a030">🛌 Deload week until ${fmtDueDate(S.pgDeload.to)}</div><div style="font-size:12px;color:var(--muted);margin:3px 0 6px">Targets are ~90% weight and fewer sets. Leave 3+ reps in reserve. Then back to normal progression.</div><button class="plan-chip" onclick="pgEndDeload()">End deload now</button></div>`;
+  }else{
+    const why=pgNeedDeload(lifts);
+    if(why)h+=`<div style="padding:10px 12px;border-radius:12px;border:1px solid #e0a030;margin-bottom:10px"><div style="font-size:13px;font-weight:700;color:#e0a030">🛌 A deload week is due</div><div style="font-size:12px;color:var(--muted);margin:3px 0 6px">Because ${why}. One light week (≈60% of sets, ≈90% weight, stop 3+ reps short of failure) usually lets strength rebound.</div><button class="plan-chip" onclick="pgStartDeload()">Start a 7-day deload</button></div>`;
+  }
+  // 2. next targets
+  let rt=exPlannedRoutine(tk());let when='today';
+  if(!rt){for(let i=1;i<=7&&!rt;i++){const k=addDaysKey(tk(),i);rt=exPlannedRoutine(k);if(rt)when=fmtDueDate(k);}}
+  let ids=[];
+  if(rt&&rt.items)ids=rt.items.map(it=>it.exId);
+  if(!ids.length)ids=lifts.slice().sort((a,b)=>(pgSessions(b.id)[0]||{start:0}).start-(pgSessions(a.id)[0]||{start:0}).start).slice(0,6).map(o=>o.id);
+  const rows=ids.map(id=>{
+    const x=exById(id),nx=pgNext(id);if(!x)return'';
+    const last=(pgSessions(id)[0]||{ws:[]}).ws.map(t=>fmtSet(t,x.kind)).join(', ');
+    return `<div onclick="showExHistory('${id}')" style="padding:8px 0;border-bottom:1px solid var(--border);cursor:pointer"><div style="display:flex;justify-content:space-between;gap:8px"><span style="font-size:13px;font-weight:700;color:var(--text)">${escapeHtml(x.name)}</span>${nx?`<span style="font-size:13px;font-weight:700;color:${nx.col};white-space:nowrap">${nx.ico} ${escapeHtml(nx.text)}</span>`:'<span style="font-size:11px;color:var(--muted)">no history yet</span>'}</div>${nx?`<div style="font-size:11px;color:var(--muted);line-height:1.5">Last: ${escapeHtml(last)} · ${escapeHtml(nx.reason)}</div>`:''}</div>`;
+  }).join('');
+  h+=`<div class="mlbl" style="margin-top:4px">🎯 Next session targets${rt?' · '+escapeHtml(rt.name)+' ('+when+')':''}</div>${rows||'<div style="font-size:12px;color:var(--muted);padding:6px 0">Log a few workouts and your targets appear here.</div>'}`;
+  // 3. weekly sets
+  const wk=pgWeekly(4),cur=wk.cur,lastWk=wk.keys[1];
+  const trendByMuscle={};lifts.forEach(o=>{(trendByMuscle[o.x.muscle]=trendByMuscle[o.x.muscle]||[]).push(o.t.status);});
+  const muscles=[...new Set([...PG_MAIN,...Object.keys(wk.map)])].filter(m=>PG_MAIN.includes(m)||wk.map[m]);
+  const mrows=muscles.map(m=>{
+    const d=wk.map[m]||{},thisW=d[cur]||0,prev=d[lastWk]||0;
+    const ref=Math.max(prev,thisW);
+    let col,verdict,next;
+    if(ref<4){col='#e0524d';verdict='too low';next=ref<=0?'start with 6–8 sets':'build to 10';}
+    else if(ref<10){col='#e0a030';verdict='building';next='+2 sets → '+Math.min(10,ref+2);}
+    else if(ref<=20){col='#3fa66b';verdict='sweet spot';const sts=trendByMuscle[m]||[];const stuck=sts.length&&sts.every(s=>s==='plateau'||s==='flat'||s==='down');next=stuck&&ref<18?'plateaued → +2 sets':(ref>=16?'hold here':'+1–2 sets if recovering');}
+    else{col='#e0a030';verdict='high';next='trim to ~'+(ref-3)+' unless you recover easily';}
+    const bar=Math.min(100,ref/20*100);
+    return `<div style="display:flex;align-items:center;gap:8px;padding:5px 0;font-size:12px"><span style="width:76px;color:var(--text);font-weight:600">${m}</span><div style="flex:1;height:8px;border-radius:99px;background:var(--bg4);position:relative;overflow:hidden"><div style="position:absolute;left:50%;right:0;top:0;bottom:0;background:rgba(63,166,107,.18)"></div><div style="width:${bar}%;height:100%;background:${col}"></div></div><span style="width:34px;text-align:right;font-family:'Space Mono',monospace;color:${col}">${thisW}/${prev}</span></div><div style="font-size:10px;color:var(--muted);margin:-2px 0 4px 84px">${verdict} · next week: ${next}</div>`;
+  }).join('');
+  h+=`<div class="mlbl" style="margin-top:12px">💪 Hard sets per muscle <span style="color:var(--muted);font-weight:400">(this week / last week · green zone = 10–20)</span></div>${mrows}`;
+  // 4. lift trends
+  const order={plateau:0,down:1,flat:2,up:3,new:4};
+  const trows=lifts.filter(o=>o.t.n>=2).sort((a,b)=>order[a.t.status]-order[b.t.status]).slice(0,14).map(o=>{
+    const b=PG_BADGE[o.t.status],k=o.x.kind,show=v=>k==='time'?Math.round(v)+'s':k==='br'?String(Math.round(v)):fmtW(v)+u;
+    const chg=o.t.first>0?Math.round((o.t.last-o.t.first)/o.t.first*100):0;
+    return `<div onclick="showExHistory('${o.id}')" style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--border);cursor:pointer"><div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:700;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(o.x.name)}</div><div style="font-size:10px;color:var(--muted)">${k==='wr'||k==='bwr'?'est. 1RM ':''}${o.t.vals.length?show(o.t.vals[o.t.vals.length-1]):''}${o.t.n>=3?' · '+(chg>=0?'+':'')+chg+'% over '+o.t.n+' sessions':''}</div></div>${pgSpark(o.t.vals)}<span style="font-size:11px;font-weight:700;color:${b[2]};width:62px;text-align:right">${b[0]} ${b[1]}</span></div>`;
+  }).join('');
+  h+=`<div class="mlbl" style="margin-top:12px">📊 Lift trends <span style="color:var(--muted);font-weight:400">(plateaus first)</span></div>${trows||'<div style="font-size:12px;color:var(--muted);padding:6px 0">Each lift needs 2+ sessions.</div>'}`;
+  el.innerHTML=h;
+}
+function showPgGuide(){
+  showModal(`<h3 style="color:var(--ex)">📈 How progression works</h3>
+  <div style="max-height:62vh;overflow-y:auto;font-size:13px;line-height:1.6;color:var(--text)">
+  <p><b>What actually builds muscle</b></p>
+  <p>1. <b>Hard sets per muscle per week</b> — the main dial. Roughly 10–20 per muscle is the sweet spot for most people; fewer than ~4 barely moves things. Add sets gradually (1–2 a week), not all at once.<br>
+  2. <b>Progressive overload close to failure</b> — sets that end with ~0–3 reps left, in roughly the 6–15 rep range. Getting stronger at the same effort is the signal your muscles are growing.<br>
+  3. <b>Frequency</b> — hit each muscle about twice a week; it mostly just spreads the sets out.<br>
+  4. <b>Recovery</b> — enough protein (~1.6–2.2 g/kg), calories and sleep. Without these the numbers stall.</p>
+  <p><b>Volume, weight or reps?</b> None alone. Weight × reps together (estimated 1RM) is the best score for a lift; sets are the dose per muscle. Total "volume load" can rise just by adding easy sets, so it is shown only as a sanity check.</p>
+  <p><b>The rule this app uses (double progression)</b><br>
+  • Every set reached the top of the rep range → add weight, restart at the bottom.<br>
+  • Otherwise keep the weight and add one rep to your weakest set.<br>
+  • Under the bottom of the range twice in a row → drop ~7% and rebuild.<br>
+  • Plateau (no new best for 4 sessions) or lifts trending down → add 2 sets to that muscle, or take a deload week.</p>
+  <p><b>Tell the app the truth</b><br>
+  Every ✓ set that is not marked W (warm-up) counts as a hard set, so mark ramp-up sets as W and only tick working sets you took close to failure. Change a lift's rep range or weight step in its ✎ Edit exercise screen.</p>
+  </div><div class="mbtns" style="margin-top:12px"><button class="bconf" style="background:var(--ex);color:#001a19" onclick="closeModal()">Got it</button></div>`,null);
+}
 
 // ═══ LIVE TICK ═══
 let _entWarn10Sent=false; // reset each day

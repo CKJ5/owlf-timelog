@@ -99,7 +99,23 @@ public class OwlfPlugin extends Plugin {
 
     @PluginMethod
     public void notify(PluginCall call) {
-        Notifs.postAlert(getContext(), call.getString("title", "OWLF"), call.getString("body", ""), call.getString("tag", "owlf"));
+        Integer to = call.getInt("timeout", 0);
+        Notifs.postAlert(getContext(), call.getString("title", "OWLF"), call.getString("body", ""), call.getString("tag", "owlf"), to == null ? 0 : to);
+        call.resolve();
+    }
+
+    /** Remove an alert posted with notify() (rest over, estimate reached, ...). */
+    @PluginMethod
+    public void cancel(PluginCall call) {
+        Notifs.cancelAlert(getContext(), call.getString("tag", "owlf"));
+        call.resolve();
+    }
+
+    /** Remove a full-screen reminder notification that was handled inside the app. */
+    @PluginMethod
+    public void cancelReminder(PluginCall call) {
+        String id = call.getString("id");
+        if (id != null) Notifs.nm(getContext()).cancel(ReminderOps.notifId(id));
         call.resolve();
     }
 

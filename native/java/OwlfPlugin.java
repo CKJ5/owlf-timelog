@@ -272,6 +272,99 @@ public class OwlfPlugin extends Plugin {
         }
     }
 
+    // ───────────────────────── self-update ─────────────────────────
+
+    /** Identity of the installed native layer — the web layer compares it with the latest release. */
+    @PluginMethod
+    public void getNativeInfo(PluginCall call) {
+        Context c = getContext();
+        JSObject r = new JSObject();
+        r.put("nativeHash", c.getString(R.string.owlf_native_hash));
+        try {
+            android.content.pm.PackageInfo pi = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
+            r.put("versionName", pi.versionName);
+        } catch (Exception ignored) {
+        }
+        r.put("badBuild", Updater.prefs(c).getString("badBuild", ""));
+        r.put("canInstall", Build.VERSION.SDK_INT < 26 || c.getPackageManager().canRequestPackageInstalls());
+        call.resolve(r);
+    }
+
+    /** The page booted fine — keep the hot-updated web layer. */
+    @PluginMethod
+    public void webOk(PluginCall call) {
+        Updater.webOk(getContext());
+        call.resolve();
+    }
+
+    /**
+     * Downloads the new web layer. reload=true switches to it immediately, otherwise it is used from the next launch.
+     * Params: url, build, reload
+     */
+    @PluginMethod
+    public void applyWeb(final PluginCall call) {
+        final String url = call.getString("url", "");
+        final String build = call.getString("build", "");
+        final boolean reload = Boolean.TRUE.equals(call.getBoolean("reload", false));
+        if (url.isEmpty() || build.length() < 7) {
+            call.reject("Bad parameters");
+            return;
+        }
+        final Context c = getContext();
+        new Thread(() -> {
+            try {
+                String path = Updater.stageWeb(c, url, build, null);
+                Updater.activate(c, path, build);
+                call.resolve();
+                if (reload) getBridge().setServerBasePath(path);
+            } catch (Exception e) {
+                call.reject("Web update failed: " + e.getMessage());
+            }
+        }, "owlf-web-update").start();
+    }
+
+    /** Downloads the new APK and opens Android's installer. Param: url */
+    @PluginMethod
+    public void installApk(final PluginCall call) {
+        final String url = call.getString("url", "");
+        final Context c = getContext();
+        if (url.isEmpty()) {
+            call.reject("Bad parameters");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 26 && !c.getPackageManager().canRequestPackageInstalls()) {
+            try {
+                Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + c.getPackageName()));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                c.startActivity(i);
+            } catch (Exception ignored) {
+            }
+            call.reject("NEEDS_PERMISSION");
+            return;
+        }
+        new Thread(() -> {
+            try {
+                File dir = new File(c.getCacheDir(), "update");
+                Updater.deleteRecursive(dir);
+                dir.mkdirs();
+                File apk = new File(dir, "owlf.apk");
+                Updater.download(url, apk, pct -> {
+                    JSObject o = new JSObject();
+                    o.put("pct", pct);
+                    notifyListeners("dlProgress", o);
+                });
+                Uri u = androidx.core.content.FileProvider.getUriForFile(c, c.getPackageName() + ".fileprovider", apk);
+                Intent i = new Intent(Intent.ACTION_VIEW);
+                i.setDataAndType(u, "application/vnd.android.package-archive");
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                c.startActivity(i);
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("Download failed: " + e.getMessage());
+            }
+        }, "owlf-apk-download").start();
+    }
+
     @PluginMethod
     public void minimize(PluginCall call) {
         getActivity().moveTaskToBack(true);

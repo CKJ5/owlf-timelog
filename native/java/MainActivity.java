@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(OwlfPlugin.class);
+        Updater.rollbackIfNeeded(this);   // a hot-updated page that never booted is dropped before the bridge starts
         super.onCreate(savedInstanceState);
         handle(getIntent());
     }

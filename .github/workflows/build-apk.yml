@@ -2,7 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'claude/**']   # branch pushes only compile-check; just main publishes
     paths-ignore: ['README.md', 'SETUP.md']
   workflow_dispatch:
 
@@ -50,12 +50,19 @@ jobs:
           cp android/app/build/outputs/apk/release/app-release.apk dist/owlf.apk
           ls -la dist
 
+      - name: Fingerprint + web layer for silent updates
+        id: nh
+        run: |
+          echo "hash=$(node scripts/native-hash.mjs)" >> "$GITHUB_OUTPUT"
+          cp www/index.html dist/owlf-web.html
+
       - uses: actions/upload-artifact@v4
         with:
           name: owlf-apk
           path: dist/owlf.apk
 
       - name: Publish to Releases (easy download on the phone)
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-latest
@@ -63,6 +70,9 @@ jobs:
           body: |
             Latest build of the OWLF Android app.
             Build: ${{ github.sha }}
+            Native: ${{ steps.nh.outputs.hash }}
             Open this page on your phone, tap owlf.apk under Assets, then install.
-          files: dist/owlf.apk
+          files: |
+            dist/owlf.apk
+            dist/owlf-web.html
           make_latest: true

@@ -27,6 +27,13 @@ copyDir(path.join(root, 'native', 'java'), path.join(main, 'java', 'com', 'ckj5'
 copyDir(path.join(root, 'native', 'res'), path.join(main, 'res'));
 fs.copyFileSync(path.join(root, 'native', 'AndroidManifest.xml'), path.join(main, 'AndroidManifest.xml'));
 
+// 1b. Native fingerprint (see scripts/native-hash.mjs) — lets the app tell "needs a new APK" from "web-only update"
+import { execFileSync } from 'node:child_process';
+const nativeHash = execFileSync('node', [path.join(root, 'scripts', 'native-hash.mjs')], { cwd: root }).toString().trim();
+fs.writeFileSync(path.join(main, 'res', 'values', 'owlf_native.xml'),
+  `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <string name="owlf_native_hash" translatable="false">${nativeHash}</string>\n</resources>\n`);
+console.log('native hash ' + nativeHash);
+
 // 2. Gradle variables: Android 8+, Google sign-in support in the Firebase Auth plugin
 edit(path.join(A, 'variables.gradle'), s => {
   s = s.replace(/minSdkVersion = \d+/, 'minSdkVersion = 26');

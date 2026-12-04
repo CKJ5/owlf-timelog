@@ -5287,7 +5287,7 @@ function updateExUI(){
 //           ("apk-latest", built on every push to main) and offers a one-tap download of the new APK.
 const APP_BUILD='__BUILD_ID__';
 const UPD_REPO='CKJ5/owlf-timelog';
-let _updBusy=false,_updInfo=null,_updDismissed=false;
+let _updBusy=false,_updInfo=null,_updDismissed=false,_updStaged='';
 function _updIdle(){
   try{
     if(S.active&&Object.keys(S.active).length)return false;
@@ -5328,11 +5328,29 @@ async function checkForUpdate(manual){
       const r=await fetch(`https://api.github.com/repos/${UPD_REPO}/releases/tags/apk-latest`,{cache:'no-store'});
       if(!r.ok)throw new Error('GitHub '+r.status);
       const j=await r.json();
-      const m=/Build:\s*([0-9a-f]{7,40})/i.exec(j.body||'');
-      const asset=(j.assets||[]).find(a=>/\.apk$/i.test(a.name));
-      if(m&&asset&&!m[1].toLowerCase().startsWith(APP_BUILD.toLowerCase())){
-        _updInfo={kind:'apk',url:asset.browser_download_url,build:m[1].slice(0,7)};
-        _updSay('⬆ New APK available (build '+_updInfo.build+') · checked '+_updStamp(),true);
+      const body=j.body||'';
+      const mb=/Build:\s*([0-9a-f]{7,40})/i.exec(body),mn=/Native:\s*([0-9a-f]{8,64})/i.exec(body);
+      const apk=(j.assets||[]).find(a=>/\.apk$/i.test(a.name)),web=(j.assets||[]).find(a=>/owlf-web\.html$/i.test(a.name));
+      if(!mb||!apk){_updSay('Up to date ✓ · '+_updStamp(),true);return;}
+      const relBuild=mb[1].slice(0,7).toLowerCase();
+      let ni={};try{ni=OwlfN&&OwlfN.getNativeInfo?await OwlfN.getNativeInfo():{};}catch(e){}
+      if(mn&&ni.nativeHash&&mn[1].toLowerCase().slice(0,12)!==String(ni.nativeHash).toLowerCase()){
+        // The native layer changed (alarms, widget, …): only a new APK can bring that
+        _updInfo={kind:'apk',url:apk.browser_download_url,build:relBuild};
+        _updSay('⬆ App update available (build '+relBuild+') · checked '+_updStamp(),true);
+        showUpdateBanner();
+      }else if(relBuild!==APP_BUILD.toLowerCase()&&web&&mn&&ni.nativeHash){
+        // Web-only change: download in the background, no reinstall
+        if(relBuild===String(ni.badBuild||'').toLowerCase()){_updSay('Up to date ✓ · '+_updStamp(),true);return;}   // that build failed to start once — don't retry
+        if(_updStaged===relBuild){_updSay('⬆ Update downloaded — applies on next launch · '+_updStamp(),true);return;}
+        const reload=updAutoOn()&&_updIdle();
+        _updSay('⬇ Downloading update… ('+relBuild+')');
+        await OwlfN.applyWeb({url:web.browser_download_url,build:mb[1],reload});
+        _updStaged=relBuild;
+        _updSay(reload?'⬆ Updating…':'⬆ Update downloaded — applies on next launch · '+_updStamp(),true);
+      }else if(relBuild!==APP_BUILD.toLowerCase()&&!web){
+        _updInfo={kind:'apk',url:apk.browser_download_url,build:relBuild};   // release has no web layer (older build): fall back to the APK
+        _updSay('⬆ New APK available (build '+relBuild+') · checked '+_updStamp(),true);
         showUpdateBanner();
       }else _updSay('Up to date ✓ · '+_updStamp(),true);
     }else{
@@ -5359,7 +5377,21 @@ function showUpdateBanner(){
 }
 async function applyUpdate(){
   if(!_updInfo)return;
-  if(_updInfo.kind==='apk'){location.href=_updInfo.url;return;}
+  if(_updInfo.kind==='apk'){
+    if(!(NATIVE&&OwlfN&&OwlfN.installApk)){location.href=_updInfo.url;return;}
+    const b=document.getElementById('upd-banner'),lab=b&&b.firstElementChild;
+    const say=t=>{if(lab)lab.textContent=t;_updSay(t);};
+    let h=null;try{h=await OwlfN.addListener('dlProgress',e=>say('⬇ Downloading… '+e.pct+'%'));}catch(e){}
+    say('⬇ Downloading…');
+    try{await OwlfN.installApk({url:_updInfo.url});say('Opening installer — tap Install');}
+    catch(e){
+      const m=String(e&&e.message||e);
+      if(m.indexOf('NEEDS_PERMISSION')>=0)say('Allow "Install unknown apps" for OWLF, then tap Update again');
+      else{say('Download failed — opening the download page');location.href=_updInfo.url;}
+    }
+    finally{try{h&&h.remove();}catch(e){}}
+    return;
+  }
   try{
     if(typeof save!=='undefined'&&save._t){clearTimeout(save._t);save._t=null;}
     try{save();}catch(e){}
@@ -5368,6 +5400,7 @@ async function applyUpdate(){
     location.reload();
   }catch(e){location.reload();}
 }
+if(NATIVE&&OwlfN&&OwlfN.webOk)setTimeout(()=>{try{OwlfN.webOk().catch(()=>{});}catch(e){}},3000);   // tells the app this (hot-updated) page booted fine
 setTimeout(()=>checkForUpdate(false),4000);
 setInterval(()=>checkForUpdate(false),30*60*1000);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')setTimeout(()=>checkForUpdate(false),800);});

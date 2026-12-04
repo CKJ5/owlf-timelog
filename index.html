@@ -1410,6 +1410,7 @@ function installPWA(){
         <button class="plan-btn pri" onclick="showPlanModal()">＋ Add block</button>
         <button class="plan-btn" style="color:#e0a030;border-color:#e0a030;flex:0 0 auto" onclick="showUrgentModal()">⚡ Urgent</button>
         <button class="plan-btn" onclick="showCopyModal()">📋 Copy day</button>
+        <button class="plan-btn" onclick="showTemplateModal()">🗓 Template</button>
         <button class="plan-btn" onclick="showProjectsModal()">📁 Projects</button>
         <button class="plan-btn" onclick="showCalModal()">📅</button>
       </div>
@@ -1818,7 +1819,7 @@ function installPWA(){
 </div>
 
 <div class="card" id="pg-card">
-  <div class="card-hdr"><span class="card-lbl" style="color:var(--ex)">📈 Progress &amp; overload</span><button class="set-tgt-btn" onclick="showPgGuide()">How it works</button></div>
+  <div class="card-hdr" id="pg-hdr" onclick="togglePgCard()" style="cursor:pointer;user-select:none" role="button" aria-expanded="true" aria-controls="pg-body"><span class="card-lbl" style="color:var(--ex)"><span id="pg-chev" style="display:inline-block;width:14px;transition:transform .2s">▾</span> 📈 Progress &amp; overload</span><button class="set-tgt-btn" onclick="event.stopPropagation();showPgGuide()">How it works</button></div>
   <div id="pg-body"></div>
 </div>
 
@@ -2321,7 +2322,8 @@ function sendNotif(title,body,tag,opts){
   // Try direct notification first (works reliably on all platforms)
   try{
     if(tag&&_webNotifs[tag]){try{_webNotifs[tag].close();}catch(e){}}
-    const n=new Notification(title,{body,tag,icon:'./icon-192.png',requireInteraction:false,silent:true});
+    const loud=!!(opts&&opts.loud);
+    const n=new Notification(title,{body,tag,icon:'./icon-192.png',requireInteraction:loud,silent:!loud,vibrate:loud?[300,150,300,150,300]:undefined});
     if(tag)_webNotifs[tag]=n;
     setTimeout(()=>{try{n.close();}catch(e){}},(timeout||900)*1000);
     return;
@@ -2794,6 +2796,7 @@ function renderPlanCard(force){
     return `<div onclick="showPlanModal('${b.id}')" style="display:flex;gap:10px;align-items:center;padding:9px 0 9px 8px;border-bottom:1px solid var(--border);border-left:3px solid ${PL_COL[planCat(b)]};cursor:pointer">
       <div style="width:42px;flex-shrink:0;font-family:'Space Mono',monospace;font-size:11px;color:var(--muted);line-height:1.4">${b.pStart}<br>${pe}</div>
       <div style="flex:1;min-width:0"><div style="font-size:14px;color:var(--text);word-break:break-word">${b.urgent?'<span style="color:#e0a030">⚡</span> ':''}${planIcon(b)} ${escapeHtml(b.title)}</div>${sub?`<div style="font-size:10px;color:var(--muted);margin-top:1px">${sub}</div>`:''}</div>
+      ${(b.aMin==null&&!b.aStart&&!running&&!pausedA)?`<button class="plan-mini" title="${b.alarm?'Alarm on — tap to turn off':'Tap to set an alarm at '+b.pStart}" aria-label="Alarm" aria-pressed="${b.alarm?'true':'false'}" onclick="event.stopPropagation();planToggleAlarm('${b.id}')" style="flex-shrink:0;${b.alarm?'background:#e0a030;border-color:#e0a030;color:#1a1000':'opacity:.55'}">${b.alarm?'🔔':'🔕'}</button>`:''}
       <div style="flex-shrink:0">${right}</div></div>`;
   });
   const rows=planInterleave(blocks,rowArr,date);
@@ -3244,7 +3247,7 @@ function scheduleNativeAlarms(force){
       list.push({id:'todo:'+t.id+':'+t.due,title:t.text,body:'To-do reminder'+(t.repeat?' · '+todoRepeatText(t.repeat):''),at,kind:'todo',ref:t.id});
     });
     liveItems(S.plan).forEach(b=>{
-      if(b.aMin!=null||b.aStart)return;
+      if(!b.alarm||b.aMin!=null||b.aStart)return;   // only blocks whose 🔔 is switched on
       const at=blockUtcMs(b.date,b.pStart);
       if(at<=now||at>now+3*864e5)return;
       list.push({id:'plan:'+b.id+':'+b.date+b.pStart,title:b.title,body:'Planned block · '+fmt(b.pMin)+' · starts now',at,kind:'plan',ref:b.id});
@@ -5556,7 +5559,7 @@ function stopWorkAdjusted(type){
 
 // ═══ PLAN TAB — whole-day planner (work + life + exercise), optimiser, track record ═══
 const PL_COL={work:'var(--work)',life:'var(--life)',exercise:'var(--ex)'};
-const PL_LIFE=[['meal','🍽','Meal'],['chores','🧹','Chores'],['rest','🛋','Rest'],['social','👥','Social'],['errand','🛒','Errand'],['learn','📚','Learn'],['fun','🎮','Fun'],['buffer','⏳','Buffer'],['sleep','😴','Wind down']];
+const PL_LIFE=[['commute','🚆','Commute'],['meal','🍽','Meal'],['chores','🧹','Chores'],['rest','🛋','Rest'],['social','👥','Social'],['errand','🛒','Errand'],['learn','📚','Learn'],['fun','🎮','Fun'],['buffer','⏳','Buffer'],['sleep','😴','Wind down']];
 const PL_EX_EXTRA=[['Core 100','🔥'],['Cardio','🏃'],['Mobility','🧘']];
 const planCat=b=>(b&&b.cat)||'work';
 const isWorkB=b=>planCat(b)==='work';
@@ -5675,7 +5678,7 @@ function planCopyFrom(src,date,onlyUnfinished){
   const exist=liveItems(S.plan).filter(b=>b.date===date).length;
   if(exist&&!confirm(fmtDueDate(date)+' already has '+exist+' block(s). Add '+bs.length+' more?'))return;
   if(!S.plan)S.plan=[];
-  bs.forEach(o=>{const n={id:uid(),gcalP:null,gcalA:null,deleted:false,created:new Date().toISOString(),title:o.title,cat:planCat(o),sub:o.sub||'',projId:o.projId||null,ptype:o.ptype||'',wtype:o.wtype||'design',date,pStart:o.pStart,pMin:o.pMin,aStart:null,aEnd:null,aMin:null,wasted:0,paused:0,urgent:false};S.plan.push(n);touchP(n);});
+  bs.forEach(o=>{const n={id:uid(),gcalP:null,gcalA:null,deleted:false,created:new Date().toISOString(),title:o.title,cat:planCat(o),sub:o.sub||'',projId:o.projId||null,ptype:o.ptype||'',wtype:o.wtype||'design',date,pStart:o.pStart,pMin:o.pMin,aStart:null,aEnd:null,aMin:null,wasted:0,paused:0,urgent:false,alarm:!!o.alarm};S.plan.push(n);touchP(n);});
   closeModal();plannerChanged();
 }
 function showCopyModal(){
@@ -5688,6 +5691,86 @@ function planQuickAdd(date,cat,sub,start,min,title){
   if(!S.plan)S.plan=[];
   const b={id:uid(),gcalP:null,gcalA:null,deleted:false,created:new Date().toISOString(),title:title||sub||'Block',cat,sub:sub||'',projId:null,ptype:'',wtype:'design',date,pStart:start,pMin:min,aStart:null,aEnd:null,aMin:null,wasted:0,paused:0,urgent:false};
   S.plan.push(b);touchP(b);plannerChanged();
+}
+// ----- 🔔 one-tap alarm on a planned block -----
+function planToggleAlarm(id){
+  const b=liveItems(S.plan).find(x=>x.id===id);if(!b)return;
+  b.alarm=!b.alarm;b.alarmFired=null;touchP(b);
+  if(b.alarm){
+    requestNotifPerm().then(p=>{if(p==='denied')alert('Alarm set, but notifications are blocked — allow them in Settings or your browser so it can ring.');}).catch(()=>{});
+  }else{
+    cancelReminderNative('plan:'+b.id+':'+b.date+b.pStart);clearNotif('plan-alarm-'+b.id);
+  }
+  plannerChanged();
+}
+// Browser/PWA alarms (the Android app schedules exact native alarms instead; see scheduleNativeAlarms)
+function checkPlanAlarms(){
+  if(NATIVE||!S.plan||!S.plan.length)return;
+  if(!('Notification' in window)||Notification.permission!=='granted')return;
+  const today=tk(),now=tsToMytMin(Date.now());let ch=false;
+  liveItems(S.plan).forEach(b=>{
+    if(!b.alarm||b.date!==today||b.aMin!=null||b.aStart)return;
+    const key=b.date+b.pStart,s=hm2min(b.pStart);
+    if(s==null||b.alarmFired===key)return;
+    if(now>=s&&now<s+15){   // ignore alarms that are long past (e.g. app reopened hours later)
+      sendNotif('⏰ '+b.title,'Starting now · '+fmt(b.pMin),'plan-alarm-'+b.id,{loud:true,timeout:600});
+      b.alarmFired=key;touchP(b);ch=true;   // synced, so other devices stay quiet
+    }
+  });
+  if(ch)plannerChanged();
+}
+setInterval(checkPlanAlarms,15000);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkPlanAlarms();});
+
+// ----- 🗓 daily template: gym → commute (phone tasks) → work → commute → evening -----
+// Work 10:00–19:00, 1h15 each way. Commute time is split into 25-min phone tasks.
+const PLAN_TEMPLATE=[
+  {cat:'exercise',sub:'@gym',title:'Morning gym',start:'07:15',min:30,alarm:true},
+  {cat:'life',sub:'Buffer',title:'Shower & get ready',start:'07:45',min:30},
+  {cat:'life',sub:'Meal',title:'Breakfast',start:'08:15',min:30},
+  {cat:'life',sub:'Commute',title:'📱 Language practice (Duolingo / flashcards)',start:'08:45',min:25,alarm:true},
+  {cat:'life',sub:'Commute',title:'📱 Read or learn — book, article, course lesson',start:'09:10',min:25},
+  {cat:'life',sub:'Commute',title:'📱 Podcast + set today\'s top 3 tasks',start:'09:35',min:25},
+  {cat:'work',title:'Focus work',start:'10:00',min:150,alarm:true},
+  {cat:'life',sub:'Meal',title:'Lunch',start:'12:30',min:60},
+  {cat:'work',title:'Focus work',start:'13:30',min:150},
+  {cat:'life',sub:'Rest',title:'Break — stretch, water',start:'16:00',min:15},
+  {cat:'work',title:'Focus work',start:'16:15',min:105},
+  {cat:'work',title:'Wrap-up, admin & tomorrow prep',start:'18:00',min:60},
+  {cat:'life',sub:'Commute',title:'📱 Decompress — music / podcast',start:'19:00',min:25,alarm:true},
+  {cat:'life',sub:'Commute',title:'📱 Skill course or reading',start:'19:25',min:25},
+  {cat:'life',sub:'Commute',title:'📱 Messages, budget & tomorrow\'s top 3',start:'19:50',min:25},
+  {cat:'life',sub:'Meal',title:'Dinner',start:'20:30',min:45},
+  {cat:'life',sub:'Fun',title:'Free time',start:'21:15',min:75},
+  {cat:'life',sub:'Wind down',title:'Wind down — screens off',start:'22:30',min:30,alarm:true}
+];
+function showTemplateModal(){
+  const date=pDate();
+  const rows=PLAN_TEMPLATE.map(t=>{const e=min2hm(hm2min(t.start)+t.min);const c=PL_COL[t.cat];
+    return `<div style="display:flex;gap:8px;font-size:12px;padding:4px 0 4px 6px;border-left:3px solid ${c};margin-bottom:2px"><span style="font-family:'Space Mono',monospace;color:var(--muted);width:78px;flex-shrink:0">${t.start}–${e}</span><span style="flex:1;min-width:0">${escapeHtml(t.title)}</span>${t.alarm?'<span title="key moment">🔔</span>':''}</div>`;}).join('');
+  const n=liveItems(S.plan).filter(b=>b.date===date).length;
+  showModal(`<h3 style="color:#7aa2f7">🗓 Workday template</h3>
+  <div style="font-size:12px;color:var(--muted);margin-bottom:8px;line-height:1.5">Gym → commute with phone tasks → work 10:00–19:00 → commute home → evening. Applies to <b>${fmtDueDate(date)}</b>${n?` (already has ${n} block${n>1?'s':''})`:''}. Edit any block afterwards.</div>
+  <div style="max-height:34vh;overflow-y:auto;margin-bottom:8px">${rows}</div>
+  <label style="display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:600;margin:6px 0 10px">🔔 Switch alarms on for the key moments<input type="checkbox" id="tp-alarm" style="width:18px;height:18px;margin:0;accent-color:#e0a030"></label>
+  <div class="mbtns"><button class="bcanc" onclick="closeModal()">Cancel</button><button class="bconf" style="background:var(--work);color:#1a1000" onclick="planApplyTemplate('${date}',false)">${n?'Add to day':'Apply'}</button></div>
+  ${n?`<button class="bcanc" style="width:100%;margin-top:8px;border-color:#e0a030;color:#e0a030" onclick="planApplyTemplate('${date}',true)">Replace unfinished blocks</button>`:''}`,null);
+}
+function planApplyTemplate(date,replace){
+  if(!S.plan)S.plan=[];
+  const withAlarm=!!document.getElementById('tp-alarm')?.checked;
+  if(replace){
+    const running=new Set(Object.values(S.active||{}).filter(a=>a&&a.planId).map(a=>a.planId));
+    liveItems(S.plan).filter(b=>b.date===date&&b.aMin==null&&!b.aStart&&!running.has(b.id)).forEach(b=>{b.deleted=true;touchP(b);cancelReminderNative('plan:'+b.id+':'+b.date+b.pStart);});
+  }
+  const routine=exPlannedRoutine(date);
+  PLAN_TEMPLATE.forEach(t=>{
+    const sub=t.sub==='@gym'?(routine?routine.name:''):(t.sub||'');
+    const b={id:uid(),gcalP:null,gcalA:null,deleted:false,created:new Date().toISOString(),title:t.title,cat:t.cat,sub,projId:null,ptype:'',wtype:'design',date,pStart:t.start,pMin:t.min,aStart:null,aEnd:null,aMin:null,wasted:0,paused:0,urgent:false,alarm:withAlarm&&!!t.alarm};
+    S.plan.push(b);touchP(b);
+  });
+  closeModal();plannerChanged();
+  if(withAlarm)requestNotifPerm().catch(()=>{});
 }
 function planMoveBlock(id,start){const b=liveItems(S.plan).find(x=>x.id===id);if(!b)return;b.pStart=start;touchP(b);plannerChanged();}
 function planSplit(id){
@@ -6020,8 +6103,25 @@ function pgNeedDeload(lifts){
 }
 function pgStartDeload(){S.pgDeload={from:tk(),to:addDaysKey(tk(),6)};save();syncExMetaSoon();renderPgCard();}
 function pgEndDeload(){S.pgDeload={from:addDaysKey(tk(),-7),to:addDaysKey(tk(),-1)};save();syncExMetaSoon();renderPgCard();}
+// Collapse state of the "Progress & overload" card (per device)
+function pgApplyCollapse(){
+  let c=false;try{c=localStorage.getItem('owlf_pg_collapsed')==='1';}catch(e){}
+  const b=document.getElementById('pg-body'),h=document.getElementById('pg-hdr'),ch=document.getElementById('pg-chev'),card=document.getElementById('pg-card');
+  if(!b)return;
+  b.style.display=c?'none':'';
+  if(h){h.setAttribute('aria-expanded',c?'false':'true');h.style.marginBottom=c?'0':'';}
+  if(ch)ch.style.transform=c?'rotate(-90deg)':'';
+  if(card)card.classList.toggle('collapsed',c);
+}
+function togglePgCard(){
+  let c=false;try{c=localStorage.getItem('owlf_pg_collapsed')==='1';}catch(e){}
+  try{localStorage.setItem('owlf_pg_collapsed',c?'0':'1');}catch(e){}
+  pgApplyCollapse();
+}
+document.addEventListener('DOMContentLoaded',pgApplyCollapse);
 function renderPgCard(){
   const el=document.getElementById('pg-body');if(!el)return;
+  pgApplyCollapse();
   const lifts=pgLifts(),vd=pgVerdict(lifts),u=wUnit();
   let h='';
   // 1. verdict

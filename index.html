@@ -947,6 +947,7 @@ body.light .work-chip-btn.act-work{background:rgba(223,182,126,.13);box-shadow:0
 .pk-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 6px;border-bottom:1px solid var(--border);cursor:pointer;border-radius:8px}
 .pk-row.sel{background:color-mix(in srgb,var(--ex) 14%,transparent)}
 .plan-add:hover{border-color:#7aa2f7;color:#7aa2f7}.plan-row{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+@keyframes ckPulse{0%,100%{filter:brightness(1)}50%{filter:brightness(1.3)}}@media(prefers-reduced-motion:reduce){[style*=ckPulse]{animation:none!important}}
 .pose{width:46px;height:46px;flex:none;display:inline-block}.pose svg{width:100%;height:100%;display:block}
 .pzl{stroke:var(--border);stroke-width:2}.pzn,.pzf{fill:none;stroke-width:5;stroke-linecap:round;stroke-linejoin:round}.pzn{stroke:var(--text)}.pzf{stroke:var(--muted);opacity:.6}.pzh{fill:var(--ex)}
 .pzs1{animation:pzA 1.6s steps(1) infinite}.pzs2{animation:pzB 1.6s steps(1) infinite}
@@ -2759,6 +2760,16 @@ function planTimeline(blocks,date){
   const lane=(lbl,inner)=>`<div style="display:flex;align-items:center;gap:6px;margin-bottom:5px"><span style="width:34px;font-size:8px;font-weight:700;letter-spacing:.08em;color:var(--muted)">${lbl}</span><div style="position:relative;flex:1;height:16px;z-index:2">${inner}</div></div>`;
   return `<div style="position:relative;padding-bottom:14px;margin:6px 0 8px"><div style="position:absolute;left:40px;right:0;top:0;bottom:14px;z-index:1">${grid}</div>${lane('PLAN',planBars)}${lane('ACTUAL',actBars)}</div>`;
 }
+function planCk(kind,col,onclick,label,glyph){
+  const base='width:30px;height:30px;border-radius:50%;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;padding:0;font-size:15px;font-weight:800;line-height:1;font-family:inherit;box-sizing:border-box;';
+  const st={idle:'border:2px solid var(--border);background:transparent;color:var(--muted)',future:'border:2px dashed var(--border);background:transparent;opacity:.45',
+    run:`border:2px solid ${col};background:${col};color:#06121a;box-shadow:0 0 0 3px color-mix(in srgb,${col} 30%,transparent),0 0 12px ${col};animation:ckPulse 1.6s ease-in-out infinite`,
+    pause:'border:2px solid #e0a030;background:transparent;color:#e0a030',
+    done:'border:2px solid #3fa66b;background:#3fa66b;color:#fff;box-shadow:0 0 10px color-mix(in srgb,#3fa66b 55%,transparent)'}[kind];
+  const g={idle:glyph||'',future:'',run:glyph||'',pause:glyph||'',done:'✓'}[kind],fs=kind==='idle'||kind==='pause'?'font-size:11px;':'';
+  if(!onclick)return `<span style="${base}${st};${fs}" aria-label="${label}">${g}</span>`;
+  return `<button style="${base}${st};${fs}cursor:pointer" aria-label="${label}" title="${label}" onclick="event.stopPropagation();${onclick}">${g}</button>`;
+}
 const PLAN_ADD='<button class="ai-add-btn plan-add" style="margin-top:10px" onclick="showPlanModal()" aria-label="Add block">+</button>';
 function renderPlanCard(force){
   const el=document.getElementById('plan-body');if(!el)return;
@@ -2788,25 +2799,40 @@ function renderPlanCard(force){
     let right='',sub=proj&&proj.name!==b.title?escapeHtml(proj.name)+(b.ptype?' · ':''):'';
     sub+=b.ptype?escapeHtml(b.ptype):'';
     const _nw=!isWorkB(b);if(_nw)sub=escapeHtml(b.sub||(planCat(b)==='life'?'Life':'Exercise'));
-    if(_nw){right=planNonWorkRight(b,date,today);}
-    else if(pausedA){
+    const col=PL_COL[planCat(b)],done=b.aMin!=null,work=!_nw;
+    const nowM=tsToMytMin(Date.now()),s0=hm2min(b.pStart)||0,e0=s0+b.pMin;
+    const passed=date<today||(date===today&&nowM>=e0),cur=!done&&(!!running||!!pausedA||(date===today&&nowM>=s0&&nowM<e0));
+    let info='',ck='';
+    if(done){
+      info=work?`<div style="text-align:right"><div style="font-size:13px;font-weight:700;color:${devColor(blockDev(b))}">${fmt(b.aMin)} <span style="font-size:10px">${fmtDev(blockDev(b))}</span></div><div style="font-size:9px;color:var(--muted)">${b.aStart}–${b.aEnd}${b.paused?' · ⏸'+fmt(b.paused):''}</div></div>`:`<div style="text-align:right"><div style="font-size:13px;font-weight:700;color:#3fa66b">${fmt(b.aMin)}</div><div style="font-size:9px;color:var(--muted)">${b.aStart}–${b.aEnd}</div></div>`;
+      ck=planCk('done',col,'','Done');
+    }else if(pausedA){
       const e=Math.round((pausedA.pausedAt-pausedA.start)/60000);
-      right=`<div style="text-align:right"><div style="font-size:12px;font-weight:700;color:#e0a030">⏸ ${fmt(e)} / ${fmt(b.pMin)}</div><div style="display:flex;gap:4px;margin-top:3px;justify-content:flex-end"><button class="plan-mini" style="width:auto;padding:0 8px;font-size:11px;font-weight:700;color:var(--work);border-color:var(--work)" onclick="event.stopPropagation();resumePlanBlock('${b.id}')">▶ Resume</button><button class="plan-mini" style="width:auto;padding:0 8px;font-size:11px;font-weight:700" onclick="event.stopPropagation();stopPausedBlock('${b.id}')">■ Stop</button></div></div>`;
+      info=`<div style="font-size:12px;font-weight:700;color:#e0a030;text-align:right">⏸ ${fmt(e)} / ${fmt(b.pMin)}</div><button class="plan-mini" title="Stop" aria-label="Stop" onclick="event.stopPropagation();stopPausedBlock('${b.id}')">■</button>`;
+      ck=planCk('pause',col,`resumePlanBlock('${b.id}')`,'Resume','▶');
     }else if(running){
       const e=Math.round(elMin(running.start));
-      right=`<div style="text-align:right"><div style="font-size:12px;font-weight:700;color:${e>b.pMin?'#e0524d':'var(--work)'}">⏱ ${fmt(e)} / ${fmt(b.pMin)}</div><div style="display:flex;gap:4px;margin-top:3px;justify-content:flex-end"><button class="plan-mini" style="width:auto;padding:0 8px;font-size:11px;font-weight:700;color:#e0a030;border-color:#e0a030" onclick="event.stopPropagation();pausePlanBlock('${b.id}')">⏸ Pause</button><button class="plan-mini" style="width:auto;padding:0 8px;font-size:11px;font-weight:700" onclick="event.stopPropagation();toggleWork('${b.wtype||'design'}')">■ Stop</button></div></div>`;
-    }else if(b.aMin!=null){
-      const dv=blockDev(b);
-      right=`<div style="text-align:right"><div style="font-size:13px;font-weight:700;color:${devColor(dv)}">${fmt(b.aMin)} <span style="font-size:10px">${fmtDev(dv)}</span></div><div style="font-size:9px;color:var(--muted)">${b.aStart}–${b.aEnd}${b.paused?' · ⏸'+fmt(b.paused):''}</div></div>`;
-    }else if(date===today){
-      right=`<button class="plan-mini" style="width:auto;padding:0 12px;height:30px;font-size:12px;font-weight:700;color:var(--work);border-color:var(--work)" onclick="event.stopPropagation();startPlanBlock('${b.id}')">▶ Start</button>`;
-    }else right=`<span style="font-size:11px;color:var(--muted)">${fmt(b.pMin)}</span>`;
+      info=`<div style="font-size:12px;font-weight:700;color:${e>b.pMin?'#e0524d':col};text-align:right">⏱ ${fmt(e)} / ${fmt(b.pMin)}</div><button class="plan-mini" title="Pause" aria-label="Pause" onclick="event.stopPropagation();pausePlanBlock('${b.id}')">⏸</button>`;
+      ck=planCk('run',col,`toggleWork('${b.wtype||'design'}')`,'Stop and finish','■');
+    }else{
+      info=`<span style="font-size:11px;color:var(--muted)">${fmt(b.pMin)}</span>`;
+      const can=work?date===today:date<=today;
+      if(!can)ck=planCk('future',col,'','Not yet');
+      else if(work)ck=planCk('idle',col,`startPlanBlock('${b.id}')`,'Start','▶');
+      else if(planCat(b)==='exercise')ck=planCk('idle',col,`planOpenWorkout('${b.id}')`,'Open workout','▶');
+      else ck=planCk('idle',col,`planMarkDone('${b.id}')`,'Mark done');
+    }
+    let rowSt='';
+    if(cur)rowSt=`background:color-mix(in srgb,${col} 15%,transparent);box-shadow:inset 0 0 0 1px ${col},0 0 14px color-mix(in srgb,${col} 40%,transparent);border-radius:10px;`;
+    else if(done&&passed)rowSt='opacity:.6;';
+    else if(passed)rowSt='filter:grayscale(1);opacity:.5;';
     const _cd=(b.aMin==null&&!b.aStart&&!running&&!pausedA);
-    return `<div class="plan-row" data-pid="${b.id}" ${_cd?'data-drag="1" ':''}onclick="showPlanModal('${b.id}')" style="display:flex;gap:10px;align-items:center;padding:9px 0 9px 8px;border-bottom:1px solid var(--border);border-left:3px solid ${PL_COL[planCat(b)]};cursor:pointer">
+    const alarmBtn=`<button class="plan-mini" title="${b.alarm?'Alarm on — tap to turn off':'Tap to set an alarm at '+b.pStart}" aria-label="Alarm" aria-pressed="${b.alarm?'true':'false'}" onclick="event.stopPropagation();planToggleAlarm('${b.id}')" style="flex-shrink:0;${b.alarm?'background:#e0a030;border-color:#e0a030;color:#1a1000':'background:transparent'}">${b.alarm?'🔔':''}</button>`;
+    return `<div class="plan-row" data-pid="${b.id}" ${_cd?'data-drag="1" ':''}onclick="showPlanModal('${b.id}')" style="display:flex;gap:8px;align-items:center;padding:9px 6px 9px 6px;border-bottom:1px solid var(--border);border-left:3px solid ${col};cursor:pointer;${rowSt}">
+      ${_cd?alarmBtn:'<span style="width:26px;flex-shrink:0"></span>'}
       <div style="width:42px;flex-shrink:0;font-family:'Space Mono',monospace;font-size:11px;color:var(--muted);line-height:1.4">${b.pStart}<br>${pe}</div>
       <div style="flex:1;min-width:0"><div style="font-size:14px;color:var(--text);word-break:break-word">${b.urgent?'<span style="color:#e0a030">⚡</span> ':''}${planIcon(b)} ${escapeHtml(b.title)}</div>${sub?`<div style="font-size:10px;color:var(--muted);margin-top:1px">${sub}</div>`:''}</div>
-      <div style="flex-shrink:0">${right}</div>
-      ${_cd?`<button class="plan-mini" title="${b.alarm?'Alarm on — tap to turn off':'Tap to set an alarm at '+b.pStart}" aria-label="Alarm" aria-pressed="${b.alarm?'true':'false'}" onclick="event.stopPropagation();planToggleAlarm('${b.id}')" style="flex-shrink:0;${b.alarm?'background:#e0a030;border-color:#e0a030;color:#1a1000':'background:transparent'}">${b.alarm?'🔔':''}</button>`:''}</div>`;
+      <div style="flex-shrink:0;display:flex;align-items:center;gap:6px">${info}</div>${ck}</div>`;
   });
   const rows=planInterleave(blocks,rowArr,date);
   el.innerHTML=planTimeline(blocks,date)+rows+PLAN_ADD;

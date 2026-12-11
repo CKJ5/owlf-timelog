@@ -1945,8 +1945,8 @@ function installPWA(){
 
 <!-- TAB BAR -->
 <div class="tab-bar">
-  <button class="tab-btn" data-tab="plan" onclick="goTab(0)"><div class="tab-dot"></div>Plan</button>
-  <button class="tab-btn active" data-tab="work" onclick="goTab(1)"><div class="tab-dot"></div>Work</button>
+  <button class="tab-btn active" data-tab="plan" onclick="goTab(0)"><div class="tab-dot"></div>Plan</button>
+  <button class="tab-btn" data-tab="work" onclick="goTab(1)"><div class="tab-dot"></div>Work</button>
   <button class="tab-btn" data-tab="life" onclick="goTab(2)"><div class="tab-dot"></div>Life</button>
   <button class="tab-btn" data-tab="exercise" onclick="goTab(3)"><div class="tab-dot"></div>Exercise</button>
   <button class="tab-btn" data-tab="reports" onclick="goTab(4)"><div class="tab-dot"></div>Reports</button>
@@ -2805,7 +2805,7 @@ function renderPlanCard(force){
     let info='',ck='';
     if(done){
       info=work?`<div style="text-align:right"><div style="font-size:13px;font-weight:700;color:${devColor(blockDev(b))}">${fmt(b.aMin)} <span style="font-size:10px">${fmtDev(blockDev(b))}</span></div><div style="font-size:9px;color:var(--muted)">${b.aStart}–${b.aEnd}${b.paused?' · ⏸'+fmt(b.paused):''}</div></div>`:`<div style="text-align:right"><div style="font-size:13px;font-weight:700;color:#3fa66b">${fmt(b.aMin)}</div><div style="font-size:9px;color:var(--muted)">${b.aStart}–${b.aEnd}</div></div>`;
-      ck=planCk('done',col,'','Done');
+      ck=planCk('done',col,`planUndoDone('${b.id}')`,'Done — tap to untick');
     }else if(pausedA){
       const e=Math.round((pausedA.pausedAt-pausedA.start)/60000);
       info=`<div style="font-size:12px;font-weight:700;color:#e0a030;text-align:right">⏸ ${fmt(e)} / ${fmt(b.pMin)}</div><button class="plan-mini" title="Stop" aria-label="Stop" onclick="event.stopPropagation();stopPausedBlock('${b.id}')">■</button>`;
@@ -5723,7 +5723,10 @@ function renderPlanHeader(){
   const tot=by.work+by.life+by.exercise;
   const n=document.getElementById('plan-load-num'),s=document.getElementById('plan-load-sub');
   if(n)n.textContent=tot?fmt(tot):'—';
-  if(s)s.innerHTML=tot?`<span style="color:var(--work)">💼 ${fmt(by.work)}</span> · <span style="color:var(--life)">🌿 ${fmt(by.life)}</span> · <span style="color:var(--ex)">🏋️ ${fmt(by.exercise)}</span>`:'nothing planned';
+  const iv=bs.map(b=>{const x=hm2min(b.pStart)||0;return[Math.max(360,x),Math.min(1440,x+b.pMin)];}).filter(v=>v[1]>v[0]).sort((p,q)=>p[0]-q[0]);
+  let used=0,cur=360;iv.forEach(([x,y])=>{if(y>cur){used+=y-Math.max(x,cur);cur=y;}});
+  const free=Math.max(0,1080-used);
+  if(s)s.innerHTML=tot?`<span style="color:var(--work)">Work ${fmt(by.work)}</span> · <span style="color:var(--life)">Life ${fmt(by.life)}</span> · <span style="color:var(--ex)">Gym ${fmt(by.exercise)}</span> · <span>Free ${fmt(free)}</span>`:'nothing planned';
 }
 function renderPlanExtras(){
   try{
@@ -5762,6 +5765,10 @@ function planNonWorkRight(b,date,today){
   const st='width:auto;padding:0 10px;height:30px;font-size:12px;font-weight:700;color:'+PL_COL[planCat(b)]+';border-color:'+PL_COL[planCat(b)];
   return `<div style="display:flex;gap:4px">${planCat(b)==='exercise'?`<button class="plan-mini" style="${st}" onclick="event.stopPropagation();planOpenWorkout('${b.id}')">▶ Go</button>`:''}<button class="plan-mini" style="${st}" onclick="event.stopPropagation();planMarkDone('${b.id}')">✓ Done</button></div>`;
 }
+function planUndoDone(id){
+  const b=liveItems(S.plan).find(x=>x.id===id);if(!b)return;
+  b.aStart=null;b.aEnd=null;b.aMin=null;b.wasted=0;b.paused=0;b.noSync=1;touchP(b);plannerChanged();
+}
 function planMarkDone(id){
   const b=liveItems(S.plan).find(x=>x.id===id);if(!b)return;
   const s=hm2min(b.pStart)||0,pe=s+b.pMin,now=tsToMytMin(Date.now());
@@ -5772,7 +5779,7 @@ function planOpenWorkout(id){goTab(3);if(activeWorkout())openWorkout();else wkSt
 // exercise blocks complete themselves when the matching workout / rest-day core goal is done
 function planSyncExercise(){
   let ch=false;const today=tk();
-  liveItems(S.plan).filter(b=>planCat(b)==='exercise'&&b.aMin==null&&b.date<=today).forEach(b=>{
+  liveItems(S.plan).filter(b=>planCat(b)==='exercise'&&b.aMin==null&&!b.noSync&&b.date<=today).forEach(b=>{
     if(b.sub==='Core 100'){
       if(exCoreReps(b.date)>=coreTargetFor(b.date)){b.aStart=b.pStart;b.aEnd=min2hm((hm2min(b.pStart)||0)+b.pMin);b.wasted=0;b.paused=0;b.aMin=actMinOf(b);touchP(b);ch=true;}
       return;
@@ -6093,7 +6100,7 @@ function renderPlanHistory(){
   <div style="font-size:10px;color:var(--muted);margin-bottom:10px">Tracked time (excl. sleep): <span style="color:var(--work)">💼 ${fmt(Math.round(cat.work))}</span> · <span style="color:var(--life)">🌿 ${fmt(Math.round(cat.life))}</span> · <span style="color:var(--ex)">🏋️ ${fmt(Math.round(cat.exercise))}</span> over ${past.length} days</div>`;
   days.innerHTML=keys.map(histDayHtml).join('');
 }
-document.addEventListener('DOMContentLoaded',()=>{try{const c=container();c.style.transition='none';goTab(1);requestAnimationFrame(()=>requestAnimationFrame(()=>{c.style.transition='';}));}catch(e){console.warn(e);}});
+document.addEventListener('DOMContentLoaded',()=>{try{const c=container();c.style.transition='none';goTab(0);requestAnimationFrame(()=>requestAnimationFrame(()=>{c.style.transition='';}));}catch(e){console.warn(e);}});
 
 // ═══ PROGRESSIVE OVERLOAD — are you improving, and what to do next ═══
 // Method: double progression. Work inside a rep range; when EVERY set reaches the top of the range, add weight and drop back to the bottom.

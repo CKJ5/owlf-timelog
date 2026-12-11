@@ -1420,6 +1420,7 @@ function installPWA(){
         <button class="plan-btn" onclick="showCopyModal()">📋 Copy day</button>
         <button class="plan-btn" onclick="showProjectsModal()">📁 Projects</button>
         <button class="plan-btn" onclick="showCalModal()">📅</button>
+        <button class="plan-btn" onclick="showPhoneModal()">📱 Wake/sleep</button>
         </div>
       </div>
     </div>
@@ -3403,7 +3404,7 @@ async function nativeDiag(){
 }
 if(NATIVE&&OwlfN){
   OwlfN.addListener('pending',()=>handleNativePending());
-  AppN.addListener('appStateChange',s=>{if(s.isActive){handleNativePending();renderNativeSettings();}});
+  AppN.addListener('appStateChange',s=>{if(s.isActive){handleNativePending();renderNativeSettings();phRefresh();}});
   AppN.addListener('backButton',()=>{
     const open=[...document.querySelectorAll('.modal-overlay:not(.hidden)')].pop();
     if(open){if(open.id==='modal-overlay')closeModal();else open.classList.add('hidden');return;}
@@ -5723,9 +5724,10 @@ function renderPlanHeader(){
   const tot=by.work+by.life+by.exercise;
   const n=document.getElementById('plan-load-num'),s=document.getElementById('plan-load-sub');
   if(n)n.textContent=tot?fmt(tot):'—';
-  const iv=bs.map(b=>{const x=hm2min(b.pStart)||0;return[Math.max(360,x),Math.min(1440,x+b.pMin)];}).filter(v=>v[1]>v[0]).sort((p,q)=>p[0]-q[0]);
-  let used=0,cur=360;iv.forEach(([x,y])=>{if(y>cur){used+=y-Math.max(x,cur);cur=y;}});
-  const free=Math.max(0,1080-used);
+  const [ws,we]=phWin(pDate());
+  const iv=bs.map(b=>{const x=hm2min(b.pStart)||0;return[Math.max(ws,x),Math.min(we,x+b.pMin)];}).filter(v=>v[1]>v[0]).sort((p,q)=>p[0]-q[0]);
+  let used=0,cur=ws;iv.forEach(([x,y])=>{if(y>cur){used+=y-Math.max(x,cur);cur=y;}});
+  const free=Math.max(0,(we-ws)-used);if(s)s.title='Free time window '+min2hm(ws)+'–'+min2hm(we);
   if(s)s.innerHTML=tot?`<span style="color:var(--work)">Work ${fmt(by.work)}</span> · <span style="color:var(--life)">Life ${fmt(by.life)}</span> · <span style="color:var(--ex)">Gym ${fmt(by.exercise)}</span> · <span>Free ${fmt(free)}</span>`:'nothing planned';
 }
 function renderPlanExtras(){
@@ -6362,6 +6364,71 @@ function planMoveApply(id,cascade){
   document.addEventListener('contextmenu',e=>{if(e.target.closest&&e.target.closest('#plan-body .plan-row[data-drag]'))e.preventDefault();});
   document.addEventListener('click',e=>{if(Date.now()-(window._pdSuppress||0)<500){e.stopPropagation();e.preventDefault();}},true);
 })();
+
+// ═══ Wake / sleep from phone screen use (Android "usage access") ═══
+// wake  = first screen session of the morning with ≥2 min of real use (alarm / clock / OWLF reminder time excluded)
+// sleep = screen-off at the end of the last such session before the longest (≥3 h) overnight gap
+const PH_KEY='owlf_phone_v1';
+const phLoad=()=>{try{return JSON.parse(localStorage.getItem(PH_KEY)||'{}');}catch(e){return{};}};
+const phDayStart=k=>Date.parse(k+'T00:00:00+08:00');
+function phWin(date){
+  const d=(phLoad().days||{})[date]||{};
+  let s=(d.wake!=null&&d.wake>=0&&d.wake<=840)?Math.floor(d.wake):360;
+  let e=(d.sleep!=null&&d.sleep>=1080)?Math.min(1440,Math.floor(d.sleep)):1440;
+  if(e-s<240){s=360;e=1440;}
+  return[s,e];
+}
+function phAnalyze(ev,from,to){
+  ev=ev.slice().sort((a,b)=>a.t-b.t);
+  const raw=[];let on=null;
+  ev.forEach(e=>{if(e.k==='on'){if(on==null)on=e.t;}else if(e.k==='off'){raw.push([on==null?from:on,e.t]);on=null;}});
+  if(on!=null)raw.push([on,to]);
+  const M=[];raw.forEach(s=>{const l=M[M.length-1];if(l&&s[0]-l[1]<=90e3)l[1]=Math.max(l[1],s[1]);else M.push([s[0],s[1]]);});
+  const marks=ev.filter(e=>e.k==='clk'||e.k==='app');
+  const V=M.filter(([s,e])=>{
+    let cur='app';for(const m of marks){if(m.t<=s&&s-m.t<60e3)cur=m.k;}
+    let act=0,t0=s;
+    marks.forEach(m=>{if(m.t<=s||m.t>e)return;if(cur==='app')act+=m.t-t0;cur=m.k;t0=m.t;});
+    if(cur==='app')act+=e-t0;
+    return act>=120e3;
+  }).map(([s,e])=>({s,e}));
+  const days={},t=tk();
+  for(let i=-3;i<=0;i++){
+    const D=addDaysKey(t,i),N=addDaysKey(D,1),ds=phDayStart(D),wS=ds+18*36e5,wE=ds+38*36e5;
+    const W=V.filter(x=>x.e>wS&&x.s<wE);
+    let best=null;
+    for(let j=0;j+1<W.length;j++){const g=W[j+1].s-W[j].e;if(g>=180*60e3&&W[j+1].s<=Math.min(wE,to)&&(!best||g>best.g))best={g,a:W[j],b:W[j+1]};}
+    if(best){(days[D]=days[D]||{}).sleep=Math.round((best.a.e-ds)/60000);(days[N]=days[N]||{}).wake=Math.round((best.b.s-phDayStart(N))/60000);}
+  }
+  return days;
+}
+async function phRefresh(){
+  if(!OwlfN)return null;
+  try{
+    const g=await OwlfN.usageAccess();if(!g.granted)return{granted:false};
+    const now=Date.now(),from=phDayStart(addDaysKey(tk(),-3));
+    const r=await OwlfN.screenEvents({from,to:now});
+    const days=phAnalyze(r.events||[],from,now);
+    localStorage.setItem(PH_KEY,JSON.stringify({days,at:now}));
+    try{renderPlanHeader();}catch(e){}
+    return{granted:true,days};
+  }catch(e){console.warn('phone use',e);return{granted:false,error:String((e&&e.message)||e)};}
+}
+async function showPhoneModal(){
+  const H=t=>`<h3 style="color:#7aa2f7">📱 Wake & sleep from phone</h3>${t}`;
+  if(!OwlfN){showModal(H('<p style="font-size:13px;color:var(--muted)">This works in the Android app only.</p><button class="plan-btn" onclick="closeModal()">Close</button>'));return;}
+  showModal(H('<p style="font-size:13px;color:var(--muted)">Checking…</p>'));
+  const r=await phRefresh();
+  if(!r||!r.granted){
+    showModal(H(`<p style="font-size:13px;line-height:1.5">To find when you wake and fall asleep, OWLF reads your phone’s screen on/off history. Turn on <b>Usage access</b> for OWLF, then come back.</p>${r&&r.error?`<p style="font-size:11px;color:#e0524d">${escapeHtml(r.error)}</p>`:''}<div style="display:flex;flex-direction:column;gap:8px;margin-top:10px"><button class="plan-btn pri" onclick="OwlfN.openUsageAccess()">Open Usage access settings</button><button class="plan-btn" onclick="showPhoneModal()">I’ve allowed it — refresh</button><button class="plan-btn" onclick="closeModal()">Close</button></div>`));
+    return;
+  }
+  const t=tk(),f=m=>m==null?'—':min2hm(((Math.round(m)%1440)+1440)%1440);
+  const rows=[0,-1,-2,-3].map(i=>{const k=addDaysKey(t,i),d=r.days[k]||{},dt=new Date(k+'T00:00:00Z');
+    return `<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);font-size:13px"><span>${DOW_SHORT[dt.getUTCDay()]} ${dt.getUTCDate()}</span><span>woke <b>${f(d.wake)}</b> · slept <b>${f(d.sleep)}</b></span></div>`;}).join('');
+  showModal(H(`<p style="font-size:12px;color:var(--muted);line-height:1.5">Wake = first screen session with 2+ min of real use (alarm and reminder time ignored). Sleep = screen-off at the end of your last session before the long overnight gap. “Slept” is shown on the day you went to bed.</p>${rows}<p style="font-size:11px;color:var(--muted);margin-top:8px">Free time on the Plan tab uses these; days without data use 06:00–24:00.</p><div style="display:flex;gap:8px;margin-top:10px"><button class="plan-btn" onclick="showPhoneModal()">Refresh</button><button class="plan-btn" onclick="closeModal()">Close</button></div>`));
+}
+setTimeout(()=>{if(typeof OwlfN!=='undefined'&&OwlfN)phRefresh();},1500);
 
 // ═══ Simplified layout: foldable secondary cards (state per device) + workout card first ═══
 function owlfFold(id,title){

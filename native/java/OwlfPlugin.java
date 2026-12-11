@@ -365,6 +365,86 @@ public class OwlfPlugin extends Plugin {
         }, "owlf-apk-download").start();
     }
 
+    // ── Phone use (wake / sleep detection): reads screen-on/off history from Android usage stats ──
+    private boolean hasUsageAccess() {
+        try {
+            Context c = getContext();
+            android.app.AppOpsManager ops = (android.app.AppOpsManager) c.getSystemService(Context.APP_OPS_SERVICE);
+            int uid = android.os.Process.myUid();
+            int mode = Build.VERSION.SDK_INT >= 29
+                    ? ops.unsafeCheckOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS, uid, c.getPackageName())
+                    : ops.checkOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS, uid, c.getPackageName());
+            return mode == android.app.AppOpsManager.MODE_ALLOWED;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    @PluginMethod
+    public void usageAccess(PluginCall call) {
+        JSObject o = new JSObject();
+        o.put("granted", hasUsageAccess());
+        call.resolve(o);
+    }
+
+    @PluginMethod
+    public void openUsageAccess(PluginCall call) {
+        Context c = getContext();
+        try {
+            Intent i = new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS);
+            i.setData(Uri.parse("package:" + c.getPackageName()));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            c.startActivity(i);
+        } catch (Exception e) {
+            Intent i = new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            c.startActivity(i);
+        }
+        call.resolve();
+    }
+
+    // Returns screen events: on / off / unlock, plus foreground-app marks ("clk" = clock/alarm/OWLF reminder, "app" = anything else)
+    @PluginMethod
+    public void screenEvents(PluginCall call) {
+        if (!hasUsageAccess()) {
+            call.reject("no_access");
+            return;
+        }
+        long from = call.getData().optLong("from", 0L);
+        long to = call.getData().optLong("to", System.currentTimeMillis());
+        try {
+            android.app.usage.UsageStatsManager usm =
+                    (android.app.usage.UsageStatsManager) getContext().getSystemService(Context.USAGE_STATS_SERVICE);
+            android.app.usage.UsageEvents ev = usm.queryEvents(from, to);
+            android.app.usage.UsageEvents.Event e = new android.app.usage.UsageEvents.Event();
+            JSArray arr = new JSArray();
+            while (ev.hasNextEvent()) {
+                ev.getNextEvent(e);
+                int t = e.getEventType();
+                String k = null;
+                if (t == 15) k = "on";            // SCREEN_INTERACTIVE
+                else if (t == 16) k = "off";       // SCREEN_NON_INTERACTIVE
+                else if (t == 18) k = "unlock";    // KEYGUARD_HIDDEN
+                else if (t == 1) {                 // ACTIVITY_RESUMED
+                    String p = e.getPackageName() == null ? "" : e.getPackageName().toLowerCase();
+                    String cn = e.getClassName() == null ? "" : e.getClassName();
+                    k = (p.contains("clock") || p.contains("alarm") || cn.endsWith("ReminderActivity")) ? "clk" : "app";
+                }
+                if (k != null) {
+                    JSObject o = new JSObject();
+                    o.put("t", e.getTimeStamp());
+                    o.put("k", k);
+                    arr.put(o);
+                }
+            }
+            JSObject res = new JSObject();
+            res.put("events", arr);
+            call.resolve(res);
+        } catch (Exception ex) {
+            call.reject("usage_failed: " + ex.getMessage());
+        }
+    }
+
     @PluginMethod
     public void minimize(PluginCall call) {
         getActivity().moveTaskToBack(true);

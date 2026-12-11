@@ -1,4 +1,4 @@
-const CACHE = 'owlf-v12'; // ← bump this when you deploy
+const CACHE = 'owlf-v13'; // ← bump this when you deploy
 
 self.addEventListener('install', e => {
   self.skipWaiting();

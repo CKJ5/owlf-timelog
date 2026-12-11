@@ -1413,11 +1413,14 @@ function installPWA(){
       <div id="plan-body"></div>
       <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
         <button class="plan-btn pri" onclick="showPlanModal()">＋ Add block</button>
+        <button class="plan-btn" onclick="showTemplateModal()">🗓 Template</button>
+        <button class="plan-btn" style="flex:0 0 auto" onclick="var m=document.getElementById('plan-more');m.style.display=m.style.display==='none'?'flex':'none'">⋯ More</button>
+        <div id="plan-more" style="display:none;gap:8px;flex-wrap:wrap;width:100%">
         <button class="plan-btn" style="color:#e0a030;border-color:#e0a030;flex:0 0 auto" onclick="showUrgentModal()">⚡ Urgent</button>
         <button class="plan-btn" onclick="showCopyModal()">📋 Copy day</button>
-        <button class="plan-btn" onclick="showTemplateModal()">🗓 Template</button>
         <button class="plan-btn" onclick="showProjectsModal()">📁 Projects</button>
         <button class="plan-btn" onclick="showCalModal()">📅</button>
+        </div>
       </div>
     </div>
     <div class="card" id="plan-opt-card">
@@ -1797,7 +1800,7 @@ function installPWA(){
   <div id="wk-muscle-body"></div>
 </div>
 
-<div class="card">
+<div class="card" id="cardio-card">
   <div class="card-hdr"><span class="card-lbl" style="color:var(--ex)">Cardio</span><span class="tdisplay" id="cardio-today-dur">0m today</span></div>
   <div class="ent-row">
     <button class="ent-btn" id="cbt-jogging" onclick="toggleCardio('jogging')">
@@ -4684,11 +4687,17 @@ function weekStrip(){
   }).join('');
   return `<div style="margin-top:10px"><div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:10px;font-weight:700;letter-spacing:.1em;color:var(--muted)">THIS WEEK</span><span style="font-size:11px;color:var(--muted)">${planned?`<b style="color:var(--text)">${done}/${planned}</b> planned sessions done${planned?` · ${Math.round(done/planned*100)}%`:''}`:'No plan set'}</span></div><div style="display:flex;gap:3px;margin-top:4px">${cells}</div></div>`;
 }
-function todayCard(){
+function todayCard0(){
   const r=todayRoutine(),today=tk(),dn=DOW_LONG[todayDow()];
   if(!r)return `<div style="margin-top:8px;padding:12px 14px;border-radius:12px;border:1px solid var(--border);background:var(--bg3)"><div style="font-size:11px;font-weight:700;letter-spacing:.1em;color:var(--muted)">${dn.toUpperCase()}</div><div style="font-size:15px;font-weight:700;margin-top:2px">😴 Rest day</div><div style="font-size:11px;color:var(--muted);margin-top:2px">Goal: <b style="color:var(--ex)">${Math.min(exCoreReps(today),coreTargetFor(today))}/${coreTargetFor(today)}</b> core reps to keep your streak ${exDayHit(today)?'✓':''}</div></div>`;
   const did=liveW().some(w=>!w.snack&&w.end&&w.date===today&&w.routineId===r.id&&(w.exercises||[]).some(en=>en.sets.some(s=>s.done)));
   return `<div style="margin-top:8px;padding:12px 14px;border-radius:12px;border:1.5px solid var(--ex);background:color-mix(in srgb,var(--ex) 8%,transparent)"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div style="min-width:0"><div style="font-size:11px;font-weight:700;letter-spacing:.1em;color:var(--ex)">${dn.toUpperCase()} · TODAY${did?' · ✓ DONE':''}</div><div style="font-size:18px;font-weight:700;margin-top:2px">${escapeHtml(r.name)}</div><div style="font-size:10px;color:var(--muted);margin-top:2px;line-height:1.5">${r.items.map(itemText).join(' · ')}</div></div><button class="plan-btn pri" style="flex:none;padding:11px 16px;background:var(--ex);border-color:var(--ex);color:#001a19;font-weight:700" onclick="startRoutine('${r.id}')">${did?'↻ Again':'▶ Start'}</button></div></div>`;
+}
+function todayCard(){
+  const r=todayRoutine();let c=todayCard0();
+  if(r&&r.items&&c.endsWith('</div>')){const p=r.items.slice(0,8).map(i=>{const x=exById(i.exId);return x?poseSVG(x.name):'';}).join('');
+    if(p)c=c.slice(0,-6)+`<div style="display:flex;gap:6px;margin-top:10px;overflow-x:auto">${p}</div></div>`;}
+  return c;
 }
 // ---- Exercise page home + weekly muscle volume ----
 function renderWkHome(){
@@ -5677,8 +5686,9 @@ function planGo(delta){planDate=delta===0?null:addDaysKey(tk(),delta);renderPlan
 function renderPlanQuick(){
   const el=document.getElementById('plan-quick');if(!el)return;
   const d=pDate(),t=tk();
-  el.innerHTML=[['Yesterday',-1],['Today',0],['Tomorrow',1]].map(([l,n])=>{const on=d===addDaysKey(t,n);
-    return `<button class="plan-chip" style="flex:1;margin:0;${on?'background:#7aa2f7;color:#0b1020;border-color:#7aa2f7;font-weight:700':''}" onclick="planGo(${n})">${l}</button>`;}).join('');
+  el.style.overflowX='auto';
+  el.innerHTML=[-3,-2,-1,0,1,2,3].map(n=>{const k=addDaysKey(t,n),on=d===k,dt=new Date(k+'T00:00:00Z');
+    return `<button class="plan-chip" style="flex:1 0 44px;margin:0;padding:6px 2px;line-height:1.15;${on?'background:#7aa2f7;color:#0b1020;border-color:#7aa2f7;font-weight:700':''}" onclick="planGo(${n})"><div style="font-size:9px">${n===0?'Today':DOW_SHORT[dt.getUTCDay()]}</div><div style="font-size:14px">${dt.getUTCDate()}</div></button>`;}).join('');
 }
 function renderPlanHeader(){
   const bs=liveItems(S.plan).filter(b=>b.date===pDate());
@@ -6217,6 +6227,25 @@ function togglePgCard(){
   try{localStorage.setItem('owlf_pg_collapsed',c?'0':'1');}catch(e){}
   pgApplyCollapse();
 }
+
+// ═══ Simplified layout: foldable secondary cards (state per device) + workout card first ═══
+function owlfFold(id,title){
+  const c=document.getElementById(id);if(!c||c.dataset.fold)return;c.dataset.fold='1';
+  const hd=c.querySelector('.card-hdr');if(!hd)return;
+  const body=document.createElement('div');body.className='fold-body';
+  while(hd.nextSibling)body.appendChild(hd.nextSibling);c.appendChild(body);
+  const ch=document.createElement('span');ch.style.cssText='display:inline-block;width:14px;transition:transform .2s;color:var(--muted)';ch.textContent='▾';
+  hd.insertBefore(ch,hd.firstChild);hd.style.cursor='pointer';hd.setAttribute('role','button');
+  const key='owlf_fold_'+id,get=()=>{try{const v=localStorage.getItem(key);return v===null?true:v==='1';}catch(e){return true;}};
+  const apply=()=>{const f=get();body.style.display=f?'none':'';ch.style.transform=f?'rotate(-90deg)':'';hd.setAttribute('aria-expanded',f?'false':'true');hd.style.marginBottom=f?'0':'';};
+  hd.addEventListener('click',e=>{if(e.target.closest('button'))return;try{localStorage.setItem(key,get()?'0':'1');}catch(x){}apply();});
+  apply();
+}
+document.addEventListener('DOMContentLoaded',()=>{
+  ['plan-opt-card','plan-hist-card','wk-muscle-card','cardio-card'].forEach(owlfFold);
+  const pg=document.getElementById('page-exercise'),lc=document.getElementById('ex-log-card');
+  if(pg&&lc){const hdr=pg.querySelector('.page-hdr');if(hdr)hdr.after(lc);const l=document.getElementById('ex-log-lbl');if(l)l.textContent="Today's workout";}
+});
 document.addEventListener('DOMContentLoaded',pgApplyCollapse);
 function renderPgCard(){
   const el=document.getElementById('pg-body');if(!el)return;

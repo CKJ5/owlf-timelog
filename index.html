@@ -4059,6 +4059,22 @@ function seedExLib(){
   }
   if(!S.workouts)S.workouts=[];
   if(!S.routines)S.routines=[];
+  // Auto-fix wrong muscle groups (e.g. "Shoulder Press" filed under Chest) and archive unused duplicates
+  const MR=[[/tricep|skull|pushdown/,'Triceps'],[/leg curl|hamstring/,'Hamstrings'],[/wrist/,'Forearms'],[/curl/,'Biceps'],[/squat|leg press|leg extension|lunge/,'Quads'],
+    [/shoulder press|overhead press|military|lateral raise|rear delt|face pull/,'Shoulders'],[/chest press|bench press|pectoral|pec deck|chest fly|cable fly|incline.*press|push-?up|\bdips?\b/,'Chest'],
+    [/\brow\b|pulldown|pull-?up|chin-?up/,'Back'],[/calf/,'Calves'],[/hip thrust|glute/,'Glutes'],[/crunch|plank|leg raise|dead bug/,'Core']];
+  const fixes=[],stamp=x=>{x.updated=Math.max(Date.now(),(x.updated||0)+1);};
+  S.exLib.forEach(x=>{if(x.archived||!x.name)return;const n=x.name.toLowerCase(),r=MR.find(m=>m[0].test(n));
+    if(r&&x.muscle!==r[1]){fixes.push(x.name+': '+x.muscle+' → '+r[1]);x.muscle=r[1];stamp(x);}});
+  const use=id=>{let c=0;S.workouts.forEach(w=>(w.exercises||[]).forEach(en=>{if(en.exId===id)c++;}));S.routines.forEach(rt=>(rt.items||[]).forEach(it=>{if(it.exId===id)c++;}));return c;};
+  const grp={};S.exLib.filter(x=>!x.archived&&x.name).forEach(x=>{const k=x.name.trim().toLowerCase()+'|'+x.equip;(grp[k]=grp[k]||[]).push(x);});
+  Object.values(grp).forEach(g=>{if(g.length<2)return;g.sort((a,b)=>use(b.id)-use(a.id));
+    g.slice(1).forEach(x=>{if(use(x.id)===0){x.archived=true;stamp(x);fixes.push(x.name+': duplicate hidden');}});});
+  if(fixes.length){
+    try{console.info('Exercise library fixed:',fixes);}catch(e){}
+    setTimeout(()=>{try{toast('🔧','Exercise library fixed',fixes.slice(0,3).join(' · '));}catch(e){}},1500);
+    if(typeof syncExMetaSoon==='function')try{syncExMetaSoon();}catch(e){}
+  }
   refreshExKeys();
 }
 // ---- units ----

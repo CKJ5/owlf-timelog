@@ -946,6 +946,11 @@ body.light .work-chip-btn.act-work{background:rgba(223,182,126,.13);box-shadow:0
 .wk-pr{font-size:10px;font-weight:700;color:#e0a030;text-align:right;padding:0 4px 2px}
 .pk-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 6px;border-bottom:1px solid var(--border);cursor:pointer;border-radius:8px}
 .pk-row.sel{background:color-mix(in srgb,var(--ex) 14%,transparent)}
+.pose{width:46px;height:46px;flex:none;display:inline-block}.pose svg{width:100%;height:100%;display:block}
+.pzl{stroke:var(--border);stroke-width:2}.pzn,.pzf{fill:none;stroke-width:5;stroke-linecap:round;stroke-linejoin:round}.pzn{stroke:var(--text)}.pzf{stroke:var(--muted);opacity:.6}.pzh{fill:var(--ex)}
+.pzs1{animation:pzA 1.6s steps(1) infinite}.pzs2{animation:pzB 1.6s steps(1) infinite}
+@keyframes pzA{0%{opacity:1}50%{opacity:0}}@keyframes pzB{0%{opacity:0}50%{opacity:1}}
+@media(prefers-reduced-motion:reduce){.pzs1,.pzs2{animation:none}.pzs2{opacity:0}}
 body.style-paper .wk-ck,body.style-paper .wk-set.done .wk-ck{color:#fffdf9}
 body.style-paper .wk-set:not(.done) .wk-ck{color:var(--muted)}
 /* PLANNER */
@@ -4218,6 +4223,67 @@ setInterval(()=>{
 },1000);
 // ---- workout screen ----
 let _wkNoteOpen=false;
+// ═══ EXERCISE POSE CLIPART — poseSVG(exerciseName) → animated stick figure (2 frames) or '' ═══
+(function(){
+const LG=[[50,50],[50,71],[50,92]],BL=[[46,86],[62,68],[70,88]];
+const st=(a,fa,l)=>({h:[50,14],t:[[50,22],[50,50]],L:[a,l||LG],F:fa||[]});
+const ly=(a,l,F,h,t)=>({h:h||[14,84],t:t||[[22,86],[46,86]],L:[a,l],F:F||[]});
+const bn=a=>({h:[66,38],t:[[60,42],[44,62]],L:[a,[[44,62],[48,78],[46,92]]],F:[]});
+const pr=(a,fa)=>({h:[50,22],t:[[50,30],[50,56]],L:[a,[[50,56],[50,74],[50,92]]],F:fa});
+const inc=a=>({h:[20,62],t:[[26,70],[46,86]],L:[a,[[46,86],[62,70],[66,90]]],F:[]});
+const ot=a=>({h:[50,24],t:[[50,32],[50,58]],L:[a,[[50,58],[50,76],[50,94]]],F:[]});
+const sr=a=>({h:[34,30],t:[[32,40],[30,76]],L:[a,[[30,76],[52,72],[72,76]]],F:[]});
+const pu=(h,t,a,fa,l)=>({h,t,L:[a,l],F:[...fa,[[30,8],[70,8]]]});
+const pd=(a,fa,b)=>({h:[50,34],t:[[50,42],[50,70]],L:[a,[[50,70],[66,72],[66,92]]],F:[...fa,b]});
+const lp=l=>({h:[12,48],t:[[16,54],[30,74]],L:[l],F:[]});
+const se=l=>({h:[32,30],t:[[30,38],[30,66]],L:[l],F:[]});
+const hl=l=>({h:[50,16],t:[[50,24],[50,52]],L:[[[50,24],[52,12],[50,4]],l],F:[[[40,4],[60,4]]]});
+const dp=(h,t,a,l)=>({h,t,L:[a,l],F:[[[40,56],[64,56]]]});
+const wc=a=>({h:[38,28],t:[[34,38],[34,68]],L:[a,[[34,68],[58,66],[60,90]]],F:[]});
+const wk=(l,fl,a,fa)=>({h:[50,14],t:[[50,22],[50,50]],L:[a,l],F:[fa,fl]});
+const AR=[[22,86],[34,88],[44,88]],UP=[[26,86],[26,66],[26,48]];
+const P={
+curl:[st([[50,22],[50,37],[50,52]]),st([[50,22],[50,37],[60,26]])],
+press:[pr([[50,30],[36,40],[38,26]],[[[50,30],[64,40],[62,26]]]),pr([[50,30],[38,18],[40,4]],[[[50,30],[62,18],[60,4]]])],
+bench:[ly([[26,86],[26,66],[26,48]],BL),ly([[26,86],[36,76],[28,66]],BL)],
+incline:[inc([[26,70],[40,54],[52,40]]),inc([[26,70],[38,66],[32,56]])],
+skull:[ly(UP,BL),ly([[26,86],[26,66],[14,68]],BL)],
+tri_oh:[ot([[50,32],[50,16],[42,26]]),ot([[50,32],[50,18],[50,4]])],
+pushdown:[st([[50,22],[50,38],[62,32]]),st([[50,22],[50,38],[52,54]])],
+fly:[st([[50,22],[34,28],[22,38]],[[[50,22],[66,28],[78,38]]]),st([[50,22],[40,34],[48,44]],[[[50,22],[60,34],[52,44]]])],
+lateral:[st([[50,22],[41,37],[40,50]],[[[50,22],[59,37],[60,50]]]),st([[50,22],[34,24],[18,24]],[[[50,22],[66,24],[82,24]]])],
+rdfly:[bn([[60,42],[60,62],[60,80]]),bn([[60,42],[48,48],[38,44]])],
+row:[bn([[60,42],[62,62],[62,80]]),bn([[60,42],[48,56],[60,64]])],
+seatrow:[sr([[32,40],[52,46],[72,50]]),sr([[32,40],[34,56],[50,52]])],
+pullup:[pu([50,36],[[50,44],[50,68]],[[50,44],[40,26],[38,8]],[[[50,44],[60,26],[62,8]]],[[50,68],[48,82],[47,94]]),pu([50,18],[[50,26],[50,50]],[[50,26],[36,16],[38,8]],[[[50,26],[64,16],[62,8]]],[[50,50],[48,72],[47,88]])],
+pulldown:[pd([[50,42],[40,24],[38,6]],[[[50,42],[60,24],[62,6]]],[[30,6],[70,6]]),pd([[50,42],[38,54],[40,40]],[[[50,42],[62,54],[60,40]]],[[32,40],[68,40]])],
+squat:[{h:[52,14],t:[[50,22],[50,50]],L:[[[50,22],[58,32],[68,30]],[[50,50],[52,71],[50,92]]],F:[]},{h:[56,32],t:[[52,41],[38,68]],L:[[[52,41],[64,42],[76,42]],[[38,68],[62,72],[50,92]]],F:[]}],
+lunge:[st([[50,22],[50,36],[50,50]]),{h:[52,30],t:[[51,38],[48,66]],L:[[[51,38],[50,52],[50,64]],[[48,66],[66,70],[66,92]]],F:[[[48,66],[38,84],[22,92]]]}],
+legpress:[lp([[30,74],[52,60],[62,80]]),lp([[30,74],[58,58],[84,46]])],
+legext:[se([[30,66],[52,68],[54,92]]),se([[30,66],[52,68],[78,64]])],
+legcurl:[se([[30,66],[52,68],[78,70]]),se([[30,66],[52,68],[50,90]])],
+calf:[st([[50,22],[50,36],[50,50]]),{h:[50,8],t:[[50,16],[50,44]],L:[[[50,16],[50,30],[50,44]],[[50,44],[50,66],[50,86]]],F:[]}],
+hinge:[st([[50,22],[52,37],[54,52]]),{h:[66,34],t:[[60,38],[40,58]],L:[[[60,38],[60,56],[58,74]],[[40,58],[46,76],[48,92]]],F:[]}],
+bridge:[ly(AR,BL),{h:[14,84],t:[[22,86],[46,66]],L:[AR,[[46,66],[64,64],[70,88]]],F:[]}],
+crunch:[ly([[22,86],[16,78],[20,72]],BL),{h:[26,68],t:[[32,76],[46,86]],L:[[[32,76],[28,66],[24,72]],BL],F:[]}],
+revcrunch:[ly(AR,[[46,86],[58,66],[72,66]]),ly(AR,[[44,82],[52,56],[66,58]],[],0,[[22,86],[44,82]])],
+lyingleg:[ly(AR,[[46,86],[66,86],[86,86]]),ly(AR,[[46,86],[46,66],[46,46]])],
+hangleg:[hl([[50,52],[50,72],[50,92]]),hl([[50,52],[66,54],[84,56]])],
+deadbug:[ly(UP,[[46,86],[58,66],[70,66]]),ly([[26,86],[18,72],[10,62]],[[46,86],[66,80],[86,78]])],
+plank:[{h:[70,58],t:[[62,62],[40,72]],L:[[[62,62],[62,88],[76,88]],[[40,72],[26,80],[12,88]]],F:[]}],
+pushup:[{h:[70,52],t:[[62,58],[40,70]],L:[[[62,58],[63,74],[64,90]],[[40,70],[26,79],[12,88]]],F:[]},{h:[70,74],t:[[62,76],[40,82]],L:[[[62,76],[50,84],[64,90]],[[40,82],[26,85],[12,88]]],F:[]}],
+dips:[dp([50,18],[[50,26],[50,54]],[[50,26],[50,42],[50,56]],[[50,54],[54,70],[40,78]]),dp([50,32],[[50,40],[50,68]],[[50,40],[38,50],[50,58]],[[50,68],[54,82],[40,88]])],
+facepull:[st([[50,22],[62,24],[76,24]]),st([[50,22],[62,18],[54,12]])],
+wristcurl:[wc([[34,38],[50,56],[66,66]]),wc([[34,38],[50,56],[68,52]])],
+walk:[wk([[50,50],[60,70],[58,92]],[[50,50],[40,72],[34,90]],[[50,22],[44,36],[46,50]],[[50,22],[56,36],[56,48]]),wk([[50,50],[42,72],[36,90]],[[50,50],[58,70],[60,90]],[[50,22],[56,36],[56,48]],[[50,22],[44,36],[46,50]])]
+};
+// name -> [muscle · equipment, pose key]
+const X={"Shoulder Press":["Shoulders","press"],"Overhead Press":["Shoulders","press"],"Chest Press":["Chest","bench"],"Pectoral":["Chest","fly"],"Bicep Curl":["Biceps","curl"],"Barbell Curl":["Biceps","curl"],"Hammer Curl":["Biceps","curl"],"Preacher Curl":["Biceps","curl"],"Barbell Row":["Back","row"],"One-arm Dumbbell Row":["Back","row"],"Seated Cable Row":["Back","seatrow"],"Bulgarian Split Squat":["Quads","lunge"],"Lunge":["Quads","lunge"],"Cable Fly":["Chest","fly"],"Calf Raise":["Calves","calf"],"Chin-up":["Back","pullup"],"Pull-up":["Back","pullup"],"Lat Pulldown":["Back","pulldown"],"Crunch":["Core","crunch"],"Dead Bug":["Core","deadbug"],"Deadlift":["Back","hinge"],"Romanian Deadlift":["Hamstrings","hinge"],"Dips":["Chest","dips"],"Dumbbell Bench Press":["Chest","bench"],"Incline Bench Press":["Chest","incline"],"Incline Chest Press":["Chest","incline"],"Incline Dumbbell Press":["Chest","incline"],"Easy Bike / Walk":["Full body","walk"],"Face Pull":["Shoulders","facepull"],"Front Squat":["Quads","squat"],"Goblet Squat":["Quads","squat"],"Squat":["Quads","squat"],"Hanging Leg Raise":["Core","hangleg"],"Lying Leg Raise":["Core","lyingleg"],"Reverse Crunch":["Core","revcrunch"],"Hip Thrust":["Glutes","bridge"],"Lateral Raise":["Shoulders","lateral"],"Rear Delt Fly":["Shoulders","rdfly"],"Leg Curl":["Hamstrings","legcurl"],"Leg Extension":["Quads","legext"],"Leg Press":["Quads","legpress"],"Overhead Triceps Extension":["Triceps","tri_oh"],"Skull Crusher":["Triceps","skull"],"Triceps Pushdown":["Triceps","pushdown"],"Plank":["Core","plank"],"PushUp":["Chest","pushup"],"Wrist Curl":["Forearms","wristcurl"]};
+const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]/g,''),XN={};Object.keys(X).forEach(k=>XN[norm(k)]=X[k][1]);
+const pl=a=>a.map(p=>p.join(",")).join(" ");
+const fr=(p,c)=>`<g class="${c}">`+p.F.map(l=>`<polyline class="pzf" points="${pl(l)}"/>`).join("")+`<polyline class="pzn" points="${pl(p.t)}"/>`+p.L.map(l=>`<polyline class="pzn" points="${pl(l)}"/>`).join("")+`<circle class="pzh" cx="${p.h[0]}" cy="${p.h[1]}" r="7"/></g>`;
+window.poseSVG=name=>{const f=P[XN[norm(name)]];if(!f)return'';return`<span class="pose"><svg viewBox="0 0 100 100" aria-hidden="true"><line class="pzl" x1="4" y1="94" x2="96" y2="94"/>${f.map((p,i)=>fr(p,f.length>1?"pzs"+(i+1):"")).join("")}</svg></span>`;};
+})();
 function renderWorkout(){
   const ov=document.getElementById('wk-overlay');
   if(!ov||ov.classList.contains('hidden'))return;
@@ -4246,7 +4312,7 @@ function renderWorkout(){
       const inT=kind==='time'?`<input class="wk-in" type="number" inputmode="numeric" value="${s.t!=null?s.t:''}" placeholder="${ph&&ph.t!=null?ph.t:''}" onchange="wkSetField(${i},${j},'t',this.value)">`:'';
       return `<div class="wk-set${s.done?' done':''}" style="grid-template-columns:${cols}"><button class="wk-sn t-${s.type}" onclick="wkSetMenu(${i},${j})">${lbl}</button><button class="wk-prev" onclick="wkFillPrev(${i},${j})">${pv?fmtSet(pv,kind):'—'}</button>${inW}${inR}${inT}<button class="wk-ck" onclick="wkToggleSet(${i},${j})">✓</button></div>${s.done&&s.pr&&s.pr.length?`<div class="wk-pr">🏆 PR · ${s.pr.join(' · ')}</div>`:''}`;
     }).join('');
-    return `<div class="wk-ex"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="wk-ex-name" onclick="showExHistory('${en.exId}')">${escapeHtml(lib.name)}</span><button class="plan-mini" onclick="wkExMenu(${i})">⋯</button></div>
+    return `<div class="wk-ex"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px">${poseSVG(lib.name)}<span class="wk-ex-name" style="flex:1" onclick="showExHistory('${en.exId}')">${escapeHtml(lib.name)}</span><button class="plan-mini" onclick="wkExMenu(${i})">⋯</button></div>
       ${en.target?`<div style="font-size:12px;font-weight:700;color:var(--ex);margin:3px 0 0">🎯 ${en.sets.filter(x=>x.type!=='W').length} × ${escapeHtml(en.target)}${en.restSec?` · rest ${en.restSec}s`:''}</div>`:''}${pgTargetLine(en,w,i)}<div style="font-size:10px;color:var(--muted);margin:2px 0 6px">${[lib.muscle,lib.equip].filter(Boolean).join(' · ')}${last?' · Last: '+last.sets.filter(s=>s.type!=='W').slice(0,4).map(s=>fmtSet(s,kind)).join(', '):''}</div>
       ${en.note?`<div style="font-size:11px;color:var(--muted);font-style:italic;margin-bottom:6px">📝 ${escapeHtml(en.note)}</div>`:''}
       ${head}${rows}<button class="plan-btn" style="width:100%;margin-top:6px;padding:8px" onclick="wkAddSet(${i})">＋ Add set</button></div>`;
@@ -4339,7 +4405,7 @@ function pkRender(){
   const q=_pk.q.trim().toLowerCase();
   let items=(S.exLib||[]).filter(x=>!x.archived&&(!_pk.muscle||x.muscle===_pk.muscle)&&(!q||x.name.toLowerCase().includes(q)||(x.equip||'').toLowerCase().includes(q)));
   const row=x=>{const on=_pk.sel.includes(x.id);const br=_pk.mode==='browse';
-    return `<div class="pk-row${on?' sel':''}" onclick="pkTap('${x.id}')"><div style="min-width:0"><div style="font-size:14px">${on?'✓ ':''}${escapeHtml(x.name)}</div><div style="font-size:10px;color:var(--muted)">${[x.muscle,x.equip,KINDS[x.kind]&&x.kind!=='wr'?KINDS[x.kind]:''].filter(Boolean).join(' · ')}</div></div><div style="display:flex;gap:4px">${br?`<button class="plan-mini" onclick="event.stopPropagation();showExEdit('${x.id}','browse')">✎</button>`:''}<button class="plan-mini" style="color:${x.fav?'#e0a030':'var(--muted)'}" onclick="event.stopPropagation();pkFav('${x.id}')">${x.fav?'★':'☆'}</button></div></div>`;};
+    return `<div class="pk-row${on?' sel':''}" onclick="pkTap('${x.id}')"><div style="display:flex;align-items:center;gap:10px;min-width:0">${poseSVG(x.name)}<div style="min-width:0"><div style="font-size:14px">${on?'✓ ':''}${escapeHtml(x.name)}</div><div style="font-size:10px;color:var(--muted)">${[x.muscle,x.equip,KINDS[x.kind]&&x.kind!=='wr'?KINDS[x.kind]:''].filter(Boolean).join(' · ')}</div></div></div><div style="display:flex;gap:4px">${br?`<button class="plan-mini" onclick="event.stopPropagation();showExEdit('${x.id}','browse')">✎</button>`:''}<button class="plan-mini" style="color:${x.fav?'#e0a030':'var(--muted)'}" onclick="event.stopPropagation();pkFav('${x.id}')">${x.fav?'★':'☆'}</button></div></div>`;};
   const sec=(t,a)=>a.length?`<div style="font-size:10px;font-weight:700;letter-spacing:.1em;color:var(--muted);margin:8px 0 2px">${t}</div>`+a.map(row).join(''):'';
   let html;
   if(!q&&!_pk.muscle){

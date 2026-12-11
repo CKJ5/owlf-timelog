@@ -946,6 +946,7 @@ body.light .work-chip-btn.act-work{background:rgba(223,182,126,.13);box-shadow:0
 .wk-pr{font-size:10px;font-weight:700;color:#e0a030;text-align:right;padding:0 4px 2px}
 .pk-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 6px;border-bottom:1px solid var(--border);cursor:pointer;border-radius:8px}
 .pk-row.sel{background:color-mix(in srgb,var(--ex) 14%,transparent)}
+.plan-add:hover{border-color:#7aa2f7;color:#7aa2f7}.plan-row{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
 .pose{width:46px;height:46px;flex:none;display:inline-block}.pose svg{width:100%;height:100%;display:block}
 .pzl{stroke:var(--border);stroke-width:2}.pzn,.pzf{fill:none;stroke-width:5;stroke-linecap:round;stroke-linejoin:round}.pzn{stroke:var(--text)}.pzf{stroke:var(--muted);opacity:.6}.pzh{fill:var(--ex)}
 .pzs1{animation:pzA 1.6s steps(1) infinite}.pzs2{animation:pzB 1.6s steps(1) infinite}
@@ -1400,11 +1401,10 @@ function installPWA(){
    <div class="plan-col">
     <div class="card" id="plan-card">
       <div class="card-hdr">
-        <span class="card-lbl" style="color:#7aa2f7">📋 Whole-day plan</span>
-        <div style="display:flex;align-items:center;gap:6px">
-          <button class="plan-mini" onclick="planNav(-1)">‹</button>
-          <span id="plan-date-lbl" style="font-size:11px;font-weight:700;color:var(--muted);min-width:92px;text-align:center"></span>
-          <button class="plan-mini" onclick="planNav(1)">›</button>
+        <div style="display:flex;align-items:center;gap:6px;width:100%">
+          <button class="plan-mini" title="Previous week" aria-label="Previous week" onclick="planNav(-1)">‹</button>
+          <span id="plan-date-lbl" role="button" title="Open calendar" onclick="showPlanCal(pDate().slice(0,7))" style="flex:1;cursor:pointer;font-size:13px;font-weight:700;color:var(--text);text-align:center"></span>
+          <button class="plan-mini" title="Next week" aria-label="Next week" onclick="planNav(1)">›</button>
         </div>
       </div>
       <div id="plan-quick" style="display:flex;gap:6px;margin-bottom:8px"></div>
@@ -1412,7 +1412,6 @@ function installPWA(){
       <div id="plan-sum" style="font-size:12px;color:var(--muted);margin-bottom:2px"></div>
       <div id="plan-body"></div>
       <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
-        <button class="plan-btn pri" onclick="showPlanModal()">＋ Add block</button>
         <button class="plan-btn" onclick="showTemplateModal()">🗓 Template</button>
         <button class="plan-btn" style="flex:0 0 auto" onclick="var m=document.getElementById('plan-more');m.style.display=m.style.display==='none'?'flex':'none'">⋯ More</button>
         <div id="plan-more" style="display:none;gap:8px;flex-wrap:wrap;width:100%">
@@ -2726,7 +2725,7 @@ function estBar(act,est){
 let _planSig='';
 function planNav(delta){
   const [y,m,d]=pDate().split('-').map(Number);
-  planDate=new Date(Date.UTC(y,m-1,d+delta)).toISOString().slice(0,10);
+  planDate=new Date(Date.UTC(y,m-1,d+delta*7)).toISOString().slice(0,10);
   if(planDate===tk())planDate=null;
   renderPlanCard(true);renderPlanExtras();
 }
@@ -2760,6 +2759,7 @@ function planTimeline(blocks,date){
   const lane=(lbl,inner)=>`<div style="display:flex;align-items:center;gap:6px;margin-bottom:5px"><span style="width:34px;font-size:8px;font-weight:700;letter-spacing:.08em;color:var(--muted)">${lbl}</span><div style="position:relative;flex:1;height:16px;z-index:2">${inner}</div></div>`;
   return `<div style="position:relative;padding-bottom:14px;margin:6px 0 8px"><div style="position:absolute;left:40px;right:0;top:0;bottom:14px;z-index:1">${grid}</div>${lane('PLAN',planBars)}${lane('ACTUAL',actBars)}</div>`;
 }
+const PLAN_ADD='<button class="ai-add-btn plan-add" style="margin-top:10px" onclick="showPlanModal()" aria-label="Add block">+</button>';
 function renderPlanCard(force){
   const el=document.getElementById('plan-body');if(!el)return;
   if(planSyncExercise())force=true;
@@ -2772,14 +2772,14 @@ function renderPlanCard(force){
   _planSig=sig;
   renderWorkNext();
   const lbl=document.getElementById('plan-date-lbl');
-  if(lbl)lbl.textContent=(date===today?'Today · ':'')+fmtDueDate(date);
+  if(lbl)lbl.textContent=(date===today?'Today · ':'')+fmtDueDate(date)+' ▾';
   const sum=document.getElementById('plan-sum');
   const P=blocks.reduce((s,b)=>s+b.pMin,0);
   const fin=blocks.filter(b=>b.aMin!=null);
   const FP=fin.reduce((s,b)=>s+b.pMin,0),FA=fin.reduce((s,b)=>s+b.aMin,0);
   const urg=blocks.filter(b=>b.urgent),UA=urg.reduce((s,b)=>s+(b.aMin!=null?b.aMin:0),0);
   if(sum)sum.innerHTML=blocks.length?`Planned <b>${fmt(P-urg.reduce((s,b)=>s+b.pMin,0))}</b>`+(urg.length?` · <span style="color:#e0a030;font-weight:700">⚡ ${urg.length} urgent${UA?' ('+fmt(UA)+')':''}</span>`:'')+(fin.length?` · Done ${fin.length}/${blocks.length} · <span style="color:${devColor((FA-FP)/FP*100)};font-weight:700">${fmt(FA)} vs ${fmt(FP)} (${fmtDev((FA-FP)/FP*100)})</span>`:''):'';
-  if(!blocks.length){el.innerHTML=`<div style="font-size:12px;color:var(--muted);padding:8px 0 2px;line-height:1.6">Plan your day: add blocks with a start time and an estimate. After you work, record the real start/end — the report shows how far off you were.</div>`;return;}
+  if(!blocks.length){el.innerHTML=`<div style="font-size:12px;color:var(--muted);padding:8px 0 2px;line-height:1.6">Plan your day: add blocks with a start time and an estimate. After you work, record the real start/end — the report shows how far off you were.</div>`+PLAN_ADD;return;}
   const rowArr=blocks.map(b=>{
     const running=act.find(a=>a.planId===b.id);
     const pausedA=pausedAct.find(a=>a.planId===b.id);
@@ -2801,14 +2801,15 @@ function renderPlanCard(force){
     }else if(date===today){
       right=`<button class="plan-mini" style="width:auto;padding:0 12px;height:30px;font-size:12px;font-weight:700;color:var(--work);border-color:var(--work)" onclick="event.stopPropagation();startPlanBlock('${b.id}')">▶ Start</button>`;
     }else right=`<span style="font-size:11px;color:var(--muted)">${fmt(b.pMin)}</span>`;
-    return `<div onclick="showPlanModal('${b.id}')" style="display:flex;gap:10px;align-items:center;padding:9px 0 9px 8px;border-bottom:1px solid var(--border);border-left:3px solid ${PL_COL[planCat(b)]};cursor:pointer">
+    const _cd=(b.aMin==null&&!b.aStart&&!running&&!pausedA);
+    return `<div class="plan-row" data-pid="${b.id}" ${_cd?'data-drag="1" ':''}onclick="showPlanModal('${b.id}')" style="display:flex;gap:10px;align-items:center;padding:9px 0 9px 8px;border-bottom:1px solid var(--border);border-left:3px solid ${PL_COL[planCat(b)]};cursor:pointer">
       <div style="width:42px;flex-shrink:0;font-family:'Space Mono',monospace;font-size:11px;color:var(--muted);line-height:1.4">${b.pStart}<br>${pe}</div>
       <div style="flex:1;min-width:0"><div style="font-size:14px;color:var(--text);word-break:break-word">${b.urgent?'<span style="color:#e0a030">⚡</span> ':''}${planIcon(b)} ${escapeHtml(b.title)}</div>${sub?`<div style="font-size:10px;color:var(--muted);margin-top:1px">${sub}</div>`:''}</div>
-      ${(b.aMin==null&&!b.aStart&&!running&&!pausedA)?`<button class="plan-mini" title="${b.alarm?'Alarm on — tap to turn off':'Tap to set an alarm at '+b.pStart}" aria-label="Alarm" aria-pressed="${b.alarm?'true':'false'}" onclick="event.stopPropagation();planToggleAlarm('${b.id}')" style="flex-shrink:0;${b.alarm?'background:#e0a030;border-color:#e0a030;color:#1a1000':'opacity:.55'}">${b.alarm?'🔔':'🔕'}</button>`:''}
-      <div style="flex-shrink:0">${right}</div></div>`;
+      <div style="flex-shrink:0">${right}</div>
+      ${_cd?`<button class="plan-mini" title="${b.alarm?'Alarm on — tap to turn off':'Tap to set an alarm at '+b.pStart}" aria-label="Alarm" aria-pressed="${b.alarm?'true':'false'}" onclick="event.stopPropagation();planToggleAlarm('${b.id}')" style="flex-shrink:0;${b.alarm?'background:#e0a030;border-color:#e0a030;color:#1a1000':'background:transparent'}">${b.alarm?'🔔':''}</button>`:''}</div>`;
   });
   const rows=planInterleave(blocks,rowArr,date);
-  el.innerHTML=planTimeline(blocks,date)+rows;
+  el.innerHTML=planTimeline(blocks,date)+rows+PLAN_ADD;
 }
 
 // ---------- Add / edit block ----------
@@ -5686,9 +5687,9 @@ function planGo(delta){planDate=delta===0?null:addDaysKey(tk(),delta);renderPlan
 function renderPlanQuick(){
   const el=document.getElementById('plan-quick');if(!el)return;
   const d=pDate(),t=tk();
-  el.style.overflowX='auto';
-  el.innerHTML=[-3,-2,-1,0,1,2,3].map(n=>{const k=addDaysKey(t,n),on=d===k,dt=new Date(k+'T00:00:00Z');
-    return `<button class="plan-chip" style="flex:1 0 44px;margin:0;padding:6px 2px;line-height:1.15;${on?'background:#7aa2f7;color:#0b1020;border-color:#7aa2f7;font-weight:700':''}" onclick="planGo(${n})"><div style="font-size:9px">${n===0?'Today':DOW_SHORT[dt.getUTCDay()]}</div><div style="font-size:14px">${dt.getUTCDate()}</div></button>`;}).join('');
+  const dt0=new Date(d+'T00:00:00Z'),mon=addDaysKey(d,-((dt0.getUTCDay()+6)%7));
+  el.innerHTML=[0,1,2,3,4,5,6].map(i=>{const k=addDaysKey(mon,i),on=d===k,dt=new Date(k+'T00:00:00Z'),n=Math.round((dt-new Date(t+'T00:00:00Z'))/864e5);
+    return `<button class="plan-chip" style="flex:1 0 0;min-width:0;margin:0;padding:6px 0;line-height:1.15;${on?'background:#7aa2f7;color:#0b1020;border-color:#7aa2f7;font-weight:700':(n===0?'border-color:#7aa2f7':'')}" onclick="planGo(${n})"><div style="font-size:9px">${DOW_SHORT[dt.getUTCDay()]}</div><div style="font-size:14px">${dt.getUTCDate()}</div></button>`;}).join('');
 }
 function renderPlanHeader(){
   const bs=liveItems(S.plan).filter(b=>b.date===pDate());
@@ -6227,6 +6228,107 @@ function togglePgCard(){
   try{localStorage.setItem('owlf_pg_collapsed',c?'0':'1');}catch(e){}
   pgApplyCollapse();
 }
+
+// ═══ Plan: month calendar, drag-to-reschedule with recommended time ═══
+let _pcYM=null;
+function showPlanCal(ym){
+  const sel=pDate(),t=tk();_pcYM=ym||sel.slice(0,7);
+  const [y,m]=_pcYM.split('-').map(Number),lead=(new Date(Date.UTC(y,m-1,1)).getUTCDay()+6)%7,dim=new Date(Date.UTC(y,m,0)).getUTCDate();
+  const has=new Set(liveItems(S.plan).map(b=>b.date));
+  let c='';for(let i=0;i<lead;i++)c+='<div></div>';
+  for(let d=1;d<=dim;d++){const k=`${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`,on=k===sel;
+    c+=`<button onclick="planPick('${k}')" style="padding:8px 0;border-radius:10px;border:1px solid ${on?'#7aa2f7':(k===t?'#7aa2f7':'transparent')};background:${on?'#7aa2f7':'transparent'};color:${on?'#0b1020':'var(--text)'};font:inherit;font-weight:${on?700:500};cursor:pointer"><div>${d}</div><div style="height:5px;font-size:7px;line-height:5px;color:${on?'#0b1020':'#7aa2f7'}">${has.has(k)?'●':''}</div></button>`;}
+  const title=new Date(Date.UTC(y,m-1,1)).toLocaleDateString('en',{month:'long',year:'numeric',timeZone:'UTC'});
+  showModal(`<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px"><button class="plan-mini" onclick="planCalMove(-1)">‹</button><div style="flex:1;text-align:center;font-weight:700;color:#7aa2f7">${title}</div><button class="plan-mini" onclick="planCalMove(1)">›</button></div>
+  <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:2px;text-align:center;font-size:10px;color:var(--muted);margin-bottom:4px">${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(x=>`<div>${x}</div>`).join('')}</div>
+  <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:2px;text-align:center;font-size:14px">${c}</div>
+  <div style="display:flex;gap:8px;margin-top:12px"><button class="plan-btn" onclick="planPick('${t}')">Today</button><button class="plan-btn" onclick="closeModal()">Close</button></div>`);
+}
+function planCalMove(n){const [y,m]=_pcYM.split('-').map(Number),d=new Date(Date.UTC(y,m-1+n,1));showPlanCal(d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0'));}
+function planPick(k){planDate=k===tk()?null:k;_pcYM=null;closeModal();renderPlanCard(true);renderPlanExtras();}
+function planRecommend(b,idx,others){
+  const prev=others[idx-1],next=others[idx],dur=b.pMin;
+  const s=prev?(hm2min(prev.pStart)||0)+prev.pMin:(next?Math.max(300,(hm2min(next.pStart)||0)-dur):(hm2min(b.pStart)||0));
+  return Math.max(0,Math.min(1440-dur,Math.round(s/5)*5));
+}
+function planMovePlan(id,s,cascade){
+  const b=liveItems(S.plan).find(x=>x.id===id);if(!b)return null;
+  const others=liveItems(S.plan).filter(x=>x.date===b.date&&x.id!==id).sort((a,c)=>(hm2min(a.pStart)||0)-(hm2min(c.pStart)||0));
+  const out=[];let cur=s+b.pMin;
+  others.forEach(o=>{const os=hm2min(o.pStart)||0;if(os<s)return;let ns=os;if(os<cur&&cascade&&o.aMin==null&&!o.aStart)ns=cur;out.push([o,ns,os]);cur=Math.max(cur,ns+o.pMin);});
+  return{b,out};
+}
+function planMoveInfo(id){
+  const v=hm2min(document.getElementById('pm-time').value);if(v==null||isNaN(v))return;
+  const r=planMovePlan(id,v,true);if(!r)return;
+  document.getElementById('pm-end').textContent='→ '+min2hm(Math.min(1440,v+r.b.pMin));
+  const n=r.out.filter(x=>x[1]!==x[2]).length;
+  document.getElementById('pm-info').innerHTML=r.out.length?(n?`<span style="color:#e0a030">⚠ ${n} later block${n>1?'s':''} would clash with it.</span>`:'<span style="color:#3fa66b">✓ Fits before the next block.</span>'):'<span style="color:var(--muted)">Nothing is scheduled after it.</span>';
+}
+function planMoveAsk(id,s){
+  const r=planMovePlan(id,s,false);if(!r)return;const b=r.b;
+  showModal(`<h3 style="color:#7aa2f7">Move “${escapeHtml(b.title)}”</h3>
+  <p style="font-size:12px;color:var(--muted);margin:4px 0 10px">Suggested start for its ${fmt(b.pMin)} duration. Adjust if you like.</p>
+  <div style="display:flex;align-items:center;gap:8px"><input type="time" id="pm-time" value="${min2hm(s)}" oninput="planMoveInfo('${id}')" style="flex:1"><span id="pm-end" style="font-size:12px;color:var(--muted)"></span></div>
+  <div id="pm-info" style="font-size:12px;margin:10px 0"></div>
+  <div style="display:flex;flex-direction:column;gap:8px">${r.out.length?`<button class="plan-btn pri" onclick="planMoveApply('${id}',true)">Yes — reschedule everything after</button>`:''}<button class="plan-btn" onclick="planMoveApply('${id}',false)">${r.out.length?'No — only move this block':'Move'}</button><button class="plan-btn" onclick="closeModal()">Cancel</button></div>`);
+  planMoveInfo(id);
+}
+function planMoveApply(id,cascade){
+  const s=hm2min(document.getElementById('pm-time').value);if(s==null||isNaN(s))return;
+  const r=planMovePlan(id,s,cascade);if(!r)return;
+  const mv=(x,ns)=>{cancelReminderNative('plan:'+x.id+':'+x.date+x.pStart);clearNotif('plan-alarm-'+x.id);x.pStart=min2hm(ns);x.alarmFired=null;touchP(x);if(S.gcalAuto)gcalPushBlock(x).catch(()=>{});};
+  mv(r.b,s);
+  if(cascade)r.out.forEach(([o,ns,os])=>{if(ns!==os)mv(o,ns);});
+  closeModal();plannerChanged();
+  if(cascade&&r.out.some(x=>x[1]+x[0].pMin>1440))alert('Some blocks now run past midnight.');
+}
+(function(){
+  let timer=null,st=null,drop=null;
+  const pt=(e,tch)=>tch?(e.touches[0]||e.changedTouches[0]):e;
+  const others=()=>[...document.querySelectorAll('#plan-body .plan-row')].filter(r=>r!==st.row);
+  const pg=()=>st.row.closest('.page');
+  function begin(){
+    st.on=true;st.css0=st.row.style.cssText;st.sc0=pg()?pg().scrollTop:0;
+    st.row.style.cssText+=';position:relative;z-index:60;background:var(--bg3);box-shadow:0 6px 18px rgba(0,0,0,.35);opacity:.92;border-radius:8px';
+    drop=document.createElement('div');drop.style.cssText='position:fixed;height:3px;background:#7aa2f7;border-radius:2px;z-index:9999;pointer-events:none';
+    drop.innerHTML='<span style="position:absolute;right:0;top:-24px;background:#7aa2f7;color:#0b1020;font:700 12px Rajdhani,sans-serif;padding:2px 8px;border-radius:8px;white-space:nowrap"></span>';
+    document.body.appendChild(drop);if(navigator.vibrate)try{navigator.vibrate(15);}catch(e){}
+  }
+  function drag(y){
+    const P=pg();if(P){if(y>innerHeight-90)P.scrollTop+=12;else if(y<110)P.scrollTop-=12;}
+    st.dy=y-st.y+(P?P.scrollTop-st.sc0:0);st.row.style.transform=`translateY(${st.dy}px)`;
+    const os=others(),rects=os.map(r=>r.getBoundingClientRect());
+    let idx=0;rects.forEach(r=>{if(r.top+r.height/2<y)idx++;});
+    const b=liveItems(S.plan).find(x=>x.id===st.id),ob=os.map(r=>liveItems(S.plan).find(x=>x.id===r.dataset.pid)).filter(Boolean);
+    st.idx=idx;st.rec=planRecommend(b,idx,ob);
+    const ref=rects[idx]?rects[idx].top-2:(rects.length?rects[rects.length-1].bottom+2:y),base=(rects[0]||st.row.getBoundingClientRect());
+    drop.style.top=ref+'px';drop.style.left=base.left+'px';drop.style.width=base.width+'px';
+    drop.firstChild.textContent='⏱ '+min2hm(st.rec)+'–'+min2hm(Math.min(1440,st.rec+b.pMin));
+  }
+  function end(cancel){
+    clearTimeout(timer);if(!st)return;
+    if(st.on){window._pdSuppress=Date.now();st.row.style.cssText=st.css0||'';
+      if(drop){drop.remove();drop=null;}
+      const b=liveItems(S.plan).find(x=>x.id===st.id);
+      if(!cancel&&b&&st.rec!=null&&Math.abs(st.dy)>12&&st.rec!==hm2min(b.pStart))planMoveAsk(st.id,st.rec);
+    }
+    st=null;
+  }
+  function down(e,tch){const row=e.target.closest&&e.target.closest('#plan-body .plan-row[data-drag]');if(!row||e.target.closest('button,input'))return;
+    const p=pt(e,tch);st={row,id:row.dataset.pid,x:p.clientX,y:p.clientY,on:false,dy:0,rec:null};timer=setTimeout(begin,420);}
+  function move(e,tch){if(!st)return;const p=pt(e,tch);
+    if(!st.on){if(Math.abs(p.clientY-st.y)>8||Math.abs(p.clientX-st.x)>8){clearTimeout(timer);st=null;}return;}
+    e.preventDefault();drag(p.clientY);}
+  document.addEventListener('touchstart',e=>down(e,true),{passive:true});
+  document.addEventListener('touchmove',e=>move(e,true),{passive:false});
+  document.addEventListener('touchend',()=>end(false));document.addEventListener('touchcancel',()=>end(true));
+  document.addEventListener('mousedown',e=>{if(e.button===0)down(e,false);});
+  document.addEventListener('mousemove',e=>move(e,false));
+  document.addEventListener('mouseup',()=>end(false));
+  document.addEventListener('contextmenu',e=>{if(e.target.closest&&e.target.closest('#plan-body .plan-row[data-drag]'))e.preventDefault();});
+  document.addEventListener('click',e=>{if(Date.now()-(window._pdSuppress||0)<500){e.stopPropagation();e.preventDefault();}},true);
+})();
 
 // ═══ Simplified layout: foldable secondary cards (state per device) + workout card first ═══
 function owlfFold(id,title){

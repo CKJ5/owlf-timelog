@@ -1,6 +1,6 @@
 {
   "name": "owlf-timelog",
-  "version": "4.17.0",
+  "version": "4.18.0",
   "private": true,
   "description": "OWLF time log — web app + Capacitor Android wrapper",
   "scripts": {

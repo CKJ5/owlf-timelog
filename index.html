@@ -1391,7 +1391,7 @@ function installPWA(){
   <div class="page-hdr">
     <div class="page-hdr-left">
       <span class="sec-lbl plan-color">Plan</span>
-      <div class="sec-title plan-color">Day Planner</div>
+      <div class="sec-title plan-color" role="button" title="Back to today" style="cursor:pointer" onclick="planGo(0)">Day Planner</div>
     </div>
     <div class="page-hdr-right">
       <div class="inline-streak-num" id="plan-load-num" style="color:#7aa2f7;font-size:22px">—</div>
@@ -1759,7 +1759,7 @@ function installPWA(){
     </div>
   </div>
 
-  <div class="card">
+  <div class="card" id="ex-goal-card" style="display:none">
     <div class="card-hdr"><span class="card-lbl">Today's Goal</span><button class="set-tgt-btn" onclick="showExTarget()">Rest-day core</button></div>
     <div class="sr2" style="margin-bottom:8px">
       <div class="sbox"><div style="font-size:38px;font-weight:700;font-family:'Space Mono',monospace;color:var(--ex);line-height:1" id="ex-times-today">0</div><div class="slbl" id="ex-lbl1">Core reps</div></div>
@@ -1796,10 +1796,6 @@ function installPWA(){
 </div>    
  
 
-<div class="card" id="wk-muscle-card">
-  <div class="card-hdr"><span class="card-lbl" style="color:var(--ex)">💪 Sets by muscle · this week</span></div>
-  <div id="wk-muscle-body"></div>
-</div>
 
 <div class="card" id="cardio-card">
   <div class="card-hdr"><span class="card-lbl" style="color:var(--ex)">Cardio</span><span class="tdisplay" id="cardio-today-dur">0m today</span></div>

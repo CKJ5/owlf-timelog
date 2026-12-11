@@ -947,6 +947,7 @@ body.light .work-chip-btn.act-work{background:rgba(223,182,126,.13);box-shadow:0
 .pk-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 6px;border-bottom:1px solid var(--border);cursor:pointer;border-radius:8px}
 .pk-row.sel{background:color-mix(in srgb,var(--ex) 14%,transparent)}
 .plan-add:hover{border-color:#7aa2f7;color:#7aa2f7}.plan-row{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+details.wk-more>summary{list-style:none}details.wk-more>summary::-webkit-details-marker{display:none}
 @keyframes ckPulse{0%,100%{filter:brightness(1)}50%{filter:brightness(1.3)}}@media(prefers-reduced-motion:reduce){[style*=ckPulse]{animation:none!important}}
 .pose{width:46px;height:46px;flex:none;display:inline-block}.pose svg{width:100%;height:100%;display:block}
 .pzl{stroke:var(--border);stroke-width:2}.pzn,.pzf{fill:none;stroke-width:5;stroke-linecap:round;stroke-linejoin:round}.pzn{stroke:var(--text)}.pzf{stroke:var(--muted);opacity:.6}.pzh{fill:var(--ex)}
@@ -4734,14 +4735,19 @@ function renderWkHome(){
     const st=wkStats(w);
     h+=`<div onclick="openWorkout()" style="cursor:pointer;margin-top:8px;padding:12px 14px;border-radius:12px;border:1.5px solid var(--ex);background:color-mix(in srgb,var(--ex) 10%,transparent)"><div style="display:flex;justify-content:space-between;align-items:center"><div><div style="font-size:11px;font-weight:700;letter-spacing:.1em;color:var(--ex)">● WORKOUT IN PROGRESS</div><div style="font-size:12px;color:var(--muted);margin-top:2px">${(w.exercises||[]).length} exercises · ${st.sets} sets</div></div><div style="text-align:right"><div id="wk-home-clock" style="font-family:'Space Mono',monospace;font-size:18px;color:var(--ex)">${fmtSec(Math.floor((Date.now()-w.start)/1000))}</div><div style="font-size:11px;font-weight:700;color:var(--ex)">Resume ›</div></div></div></div>`;
   }else{
-    h+=todayCard()+`<button class="plan-btn" style="width:100%;margin-top:8px;padding:11px" onclick="wkStart([])">＋ Empty workout</button>
+    h+=todayCard();
+  }
+  h+=weekStrip();
+  let more='';
+  if(!w){
+    more+=`<button class="plan-btn" style="width:100%;padding:11px" onclick="wkStart([])">＋ Empty workout</button>
     <div style="display:flex;gap:8px;margin-top:8px"><button class="plan-btn" onclick="showRoutines()">📋 Routines</button><button class="plan-btn" onclick="showWeekPlan()">🗓 Week plan</button><button class="plan-btn" onclick="showPicker('browse')">📚 Exercises</button></div>`;
     const rs=sortedRoutines().slice(0,6);
-    if(rs.length)h+=`<div style="margin-top:8px">${rs.map(r=>`<button class="plan-chip" onclick="startRoutine('${r.id}')">▶ ${escapeHtml(r.name)}</button>`).join('')}</div>`;
+    if(rs.length)more+=`<div style="margin-top:8px">${rs.map(r=>`<button class="plan-chip" onclick="startRoutine('${r.id}')">▶ ${escapeHtml(r.name)}</button>`).join('')}</div>`;
     const rec=pkRecent().slice(0,6);
-    if(rec.length)h+=`<div style="font-size:10px;font-weight:700;letter-spacing:.1em;color:var(--muted);margin:8px 0 4px">QUICK START</div><div>${rec.map(id=>`<button class="plan-chip" onclick="wkStart(['${id}'])">${escapeHtml(exById(id).name)}</button>`).join('')}</div>`;
+    if(rec.length)more+=`<div style="font-size:10px;font-weight:700;letter-spacing:.1em;color:var(--muted);margin:8px 0 4px">QUICK START</div><div>${rec.map(id=>`<button class="plan-chip" onclick="wkStart(['${id}'])">${escapeHtml(exById(id).name)}</button>`).join('')}</div>`;
   }
-  h+=weekStrip()+snackCard();
+  more+=snackCard();
   const tw=liveW().filter(x=>!x.snack&&x.date===today&&x.end).sort((a,b)=>a.start-b.start);
   if(tw.length){
     h+=`<div style="font-size:10px;font-weight:700;letter-spacing:.1em;color:var(--muted);margin:10px 0 2px">TODAY</div>`+tw.map(x=>(x.exercises||[]).map(en=>{
@@ -4749,6 +4755,8 @@ function renderWkHome(){
       return `<div style="display:flex;justify-content:space-between;gap:8px;padding:4px 0;font-size:12px"><span style="color:var(--muted)">${escapeHtml(lib.name)}</span><span style="font-family:'Space Mono',monospace;color:var(--ex);text-align:right">${en.sets.map(s=>(s.type==='W'?'w ':'')+fmtSet(s,lib.kind)).join(' · ')}</span></div>`;
     }).join('')).join('');
   }
+  const mo=(()=>{try{return localStorage.getItem('owlf_wkmore')==='1';}catch(x){return false;}})();
+  h+=`<details class="wk-more" style="margin-top:10px" ${mo?'open':''} ontoggle="try{localStorage.setItem('owlf_wkmore',this.open?'1':'0')}catch(x){}"><summary class="plan-btn" style="text-align:center;padding:9px;cursor:pointer">⋯ More</summary><div style="margin-top:8px">${more}</div></details>`;
   el.innerHTML=h;
 }
 function renderWkMuscle(){

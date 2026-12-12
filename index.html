@@ -947,6 +947,7 @@ body.light .work-chip-btn.act-work{background:rgba(223,182,126,.13);box-shadow:0
 .pk-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 6px;border-bottom:1px solid var(--border);cursor:pointer;border-radius:8px}
 .pk-row.sel{background:color-mix(in srgb,var(--ex) 14%,transparent)}
 .plan-add:hover{border-color:#7aa2f7;color:#7aa2f7}.plan-row{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.pose.big{width:112px;height:112px}
 details.wk-more>summary{list-style:none}details.wk-more>summary::-webkit-details-marker{display:none}
 @keyframes ckPulse{0%,100%{filter:brightness(1)}50%{filter:brightness(1.3)}}@media(prefers-reduced-motion:reduce){[style*=ckPulse]{animation:none!important}}
 .pose{width:46px;height:46px;flex:none;display:inline-block}.pose svg{width:100%;height:100%;display:block}
@@ -4328,6 +4329,22 @@ const pl=a=>a.map(p=>p.join(",")).join(" ");
 const fr=(p,c)=>`<g class="${c}">`+p.F.map(l=>`<polyline class="pzf" points="${pl(l)}"/>`).join("")+`<polyline class="pzn" points="${pl(p.t)}"/>`+p.L.map(l=>`<polyline class="pzn" points="${pl(l)}"/>`).join("")+`<circle class="pzh" cx="${p.h[0]}" cy="${p.h[1]}" r="7"/></g>`;
 window.poseSVG=name=>{const f=P[XN[norm(name)]];if(!f)return'';return`<span class="pose"><svg viewBox="0 0 100 100" aria-hidden="true"><line class="pzl" x1="4" y1="94" x2="96" y2="94"/>${f.map((p,i)=>fr(p,f.length>1?"pzs"+(i+1):"")).join("")}</svg></span>`;};
 })();
+let _wkCur=0,_wkId=null,_wkLen=0;
+const wkExDone=en=>{const s=(en.sets||[]).filter(x=>x.type!=='W');return s.length>0&&s.every(x=>x.done);};
+function wkFocusOn(){try{return localStorage.getItem('owlf_wkfocus')!=='0';}catch(e){return true;}}
+function wkToggleFocus(){try{localStorage.setItem('owlf_wkfocus',wkFocusOn()?'0':'1');}catch(e){}renderWorkout();}
+function wkGo(i){const w=activeWorkout();if(!w)return;_wkCur=Math.max(0,Math.min((w.exercises||[]).length-1,i));renderWorkout();const b=document.getElementById('wk-body');if(b)b.scrollTop=0;}
+function wkFocusHead(w){
+  const ex=w.exercises||[],lib=exById((ex[_wkCur]||{}).exId)||{name:''};
+  const pills=ex.map((en,i)=>`<button aria-label="Exercise ${i+1}" onclick="wkGo(${i})" style="flex:1;height:20px;background:none;border:0;padding:7px 0;cursor:pointer"><span style="display:block;height:6px;border-radius:3px;background:${wkExDone(en)?'var(--ex)':(i===_wkCur?'color-mix(in srgb,var(--ex) 45%,transparent)':'var(--border)')};${i===_wkCur?'box-shadow:0 0 0 2px color-mix(in srgb,var(--ex) 50%,transparent)':''}"></span></button>`).join('');
+  const big=poseSVG(lib.name).replace('class="pose"','class="pose big"');
+  return `<div style="display:flex;gap:3px;margin-bottom:6px">${pills}</div><div style="text-align:center;font-size:11px;color:var(--muted);letter-spacing:.08em">EXERCISE ${_wkCur+1} OF ${ex.length}</div><div style="text-align:center;margin:6px 0 4px">${big}</div>`;
+}
+function wkFocusNav(w){
+  const ex=w.exercises||[],n=ex.length,en=ex[_wkCur],last=_wkCur>=n-1,nx=!last&&exById(ex[_wkCur+1].exId),ok=en&&wkExDone(en);
+  const bs='flex:0 0 36%;padding:12px;'+(_wkCur===0?'opacity:.4':'');
+  return `${ok?'<div style="text-align:center;color:#3fa66b;font-size:13px;font-weight:700;margin:8px 0">✓ All sets done</div>':''}<div style="position:sticky;bottom:0;display:flex;gap:8px;padding:10px 0;background:var(--bg,#0b1020)"><button class="plan-btn" style="${bs}" ${_wkCur===0?'disabled':''} onclick="wkGo(${_wkCur-1})">‹ Back</button>${last?`<button class="plan-btn pri" style="flex:1;padding:12px" onclick="wkFinish()">Finish workout ✓</button>`:`<button class="plan-btn pri" style="flex:1;min-width:0;padding:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;${ok?'box-shadow:0 0 14px color-mix(in srgb,var(--ex) 55%,transparent)':''}" onclick="wkGo(${_wkCur+1})">Next: ${escapeHtml(nx?nx.name:'')} ›</button>`}</div>`;
+}
 function renderWorkout(){
   const ov=document.getElementById('wk-overlay');
   if(!ov||ov.classList.contains('hidden'))return;
@@ -4339,7 +4356,11 @@ function renderWorkout(){
   renderRest();
   const body=document.getElementById('wk-body'),scroll=body.scrollTop;
   const noteCard=w.rnote?`<details ${_wkNoteOpen?'open':''} ontoggle="_wkNoteOpen=this.open" style="margin-bottom:10px;padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--bg3)"><summary style="font-size:12px;font-weight:700;color:var(--ex);cursor:pointer">📋 Warm-up · cool-down · rules</summary><div style="white-space:pre-line;font-size:12px;line-height:1.6;margin-top:8px;color:var(--text)">${escapeHtml(w.rnote)}</div></details>`:'';
-  const blocks=(w.exercises||[]).map((en,i)=>{
+  const focus=wkFocusOn()&&(w.exercises||[]).length>0;
+  if(w.id!==_wkId){_wkId=w.id;const f=(w.exercises||[]).findIndex(en=>!wkExDone(en));_wkCur=f<0?0:f;}
+  else if((w.exercises||[]).length>_wkLen)_wkCur=w.exercises.length-1;
+  _wkLen=(w.exercises||[]).length;if(_wkCur>=_wkLen)_wkCur=Math.max(0,_wkLen-1);
+  const blockArr=(w.exercises||[]).map((en,i)=>{
     const lib=exById(en.exId)||{name:'(unknown exercise)',kind:'wr',muscle:'',equip:''};
     const kind=lib.kind,hasW=kind==='wr'||kind==='bwr',hasR=kind!=='time';
     const last=exSessions(en.exId,w.id)[0];
@@ -4356,12 +4377,13 @@ function renderWorkout(){
       const inT=kind==='time'?`<input class="wk-in" type="number" inputmode="numeric" value="${s.t!=null?s.t:''}" placeholder="${ph&&ph.t!=null?ph.t:''}" onchange="wkSetField(${i},${j},'t',this.value)">`:'';
       return `<div class="wk-set${s.done?' done':''}" style="grid-template-columns:${cols}"><button class="wk-sn t-${s.type}" onclick="wkSetMenu(${i},${j})">${lbl}</button><button class="wk-prev" onclick="wkFillPrev(${i},${j})">${pv?fmtSet(pv,kind):'—'}</button>${inW}${inR}${inT}<button class="wk-ck" onclick="wkToggleSet(${i},${j})">✓</button></div>${s.done&&s.pr&&s.pr.length?`<div class="wk-pr">🏆 PR · ${s.pr.join(' · ')}</div>`:''}`;
     }).join('');
-    return `<div class="wk-ex"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px">${poseSVG(lib.name)}<span class="wk-ex-name" style="flex:1" onclick="showExHistory('${en.exId}')">${escapeHtml(lib.name)}</span><button class="plan-mini" onclick="wkExMenu(${i})">⋯</button></div>
+    return `<div class="wk-ex"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px">${focus?'':poseSVG(lib.name)}<span class="wk-ex-name" style="flex:1" onclick="showExHistory('${en.exId}')">${escapeHtml(lib.name)}</span><button class="plan-mini" onclick="wkExMenu(${i})">⋯</button></div>
       ${en.target?`<div style="font-size:12px;font-weight:700;color:var(--ex);margin:3px 0 0">🎯 ${en.sets.filter(x=>x.type!=='W').length} × ${escapeHtml(en.target)}${en.restSec?` · rest ${en.restSec}s`:''}</div>`:''}${pgTargetLine(en,w,i)}<div style="font-size:10px;color:var(--muted);margin:2px 0 6px">${[lib.muscle,lib.equip].filter(Boolean).join(' · ')}${last?' · Last: '+last.sets.filter(s=>s.type!=='W').slice(0,4).map(s=>fmtSet(s,kind)).join(', '):''}</div>
       ${en.note?`<div style="font-size:11px;color:var(--muted);font-style:italic;margin-bottom:6px">📝 ${escapeHtml(en.note)}</div>`:''}
       ${head}${rows}<button class="plan-btn" style="width:100%;margin-top:6px;padding:8px" onclick="wkAddSet(${i})">＋ Add set</button></div>`;
-  }).join('');
-  body.innerHTML=noteCard+blocks+`<div style="padding:4px 0 90px"><button class="plan-btn pri" style="width:100%;padding:13px" onclick="showPicker('add')">＋ Add exercise</button><button class="plan-btn" style="width:100%;margin-top:8px;color:#e0524d;border-color:#e0524d" onclick="wkCancel()">Discard workout</button></div>`;
+  });
+  const blocks=focus?wkFocusHead(w)+(blockArr[_wkCur]||'')+wkFocusNav(w):blockArr.join('');
+  body.innerHTML=noteCard+blocks+`<div style="padding:4px 0 90px"><button class="plan-btn pri" style="width:100%;padding:13px" onclick="showPicker('add')">＋ Add exercise</button><button class="plan-btn" style="width:100%;margin-top:8px" onclick="wkToggleFocus()">${focus?'☰ Show all exercises':'◎ One exercise at a time'}</button><button class="plan-btn" style="width:100%;margin-top:8px;color:#e0524d;border-color:#e0524d" onclick="wkCancel()">Discard workout</button></div>`;
   body.scrollTop=scroll;
 }
 function _wkCtx(i,j){const w=activeWorkout();if(!w)return{};const en=w.exercises[i];return{w,en,s:en&&j!=null?en.sets[j]:null};}

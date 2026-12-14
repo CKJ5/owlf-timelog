@@ -4780,10 +4780,6 @@ function renderWkHome(){
   if(!w){
     more+=`<button class="plan-btn" style="width:100%;padding:11px" onclick="wkStart([])">＋ Empty workout</button>
     <div style="display:flex;gap:8px;margin-top:8px"><button class="plan-btn" onclick="showRoutines()">📋 Routines</button><button class="plan-btn" onclick="showWeekPlan()">🗓 Week plan</button><button class="plan-btn" onclick="showPicker('browse')">📚 Exercises</button></div>`;
-    const rs=sortedRoutines().slice(0,6);
-    if(rs.length)more+=`<div style="margin-top:8px">${rs.map(r=>`<button class="plan-chip" onclick="startRoutine('${r.id}')">▶ ${escapeHtml(r.name)}</button>`).join('')}</div>`;
-    const rec=pkRecent().slice(0,6);
-    if(rec.length)more+=`<div style="font-size:10px;font-weight:700;letter-spacing:.1em;color:var(--muted);margin:8px 0 4px">QUICK START</div><div>${rec.map(id=>`<button class="plan-chip" onclick="wkStart(['${id}'])">${escapeHtml(exById(id).name)}</button>`).join('')}</div>`;
   }
   more+=snackCard();
   const tw=liveW().filter(x=>!x.snack&&x.date===today&&x.end).sort((a,b)=>a.start-b.start);

@@ -76,3 +76,19 @@ jobs:
             dist/owlf.apk
             dist/owlf-web.html
           make_latest: true
+
+  # Separate job: a failure here shows a red X but never blocks the APK build.
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Playwright
+        run: |
+          npm i --no-save --no-package-lock --legacy-peer-deps --ignore-scripts playwright
+          npx playwright install --with-deps chromium
+      - name: Smoke test
+        run: node scripts/smoke.mjs

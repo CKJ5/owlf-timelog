@@ -2769,6 +2769,32 @@ function planCk(kind,col,onclick,label,glyph){
   if(!onclick)return `<span style="${base}${st};${fs}" aria-label="${label}">${g}</span>`;
   return `<button style="${base}${st};${fs}cursor:pointer" aria-label="${label}" title="${label}" onclick="event.stopPropagation();${onclick}">${g}</button>`;
 }
+function planNowCard(blocks,act,pausedAct){
+  const nowM=tsToMytMin(Date.now()),open=blocks.filter(b=>b.aMin==null);
+  const isRun=b=>act.some(a=>a.planId===b.id),isPaused=b=>pausedAct.some(a=>a.planId===b.id);
+  const cur=open.find(b=>isRun(b)||isPaused(b))||open.find(b=>{const s=hm2min(b.pStart)||0;return nowM>=s&&nowM<s+b.pMin;});
+  const b=cur||open.find(x=>(hm2min(x.pStart)||0)>nowM);
+  if(!b)return blocks.length?'<div style="text-align:center;font-size:13px;color:#3fa66b;padding:8px 0 12px">✓ Nothing left on today’s plan</div>':'';
+  const col=PL_COL[planCat(b)],run=isRun(b),pa=isPaused(b),s0=hm2min(b.pStart)||0;
+  let fn,lab;
+  if(pa){fn=`resumePlanBlock('${b.id}')`;lab='▶ Resume';}
+  else if(run){fn=`toggleWork('${b.wtype||'design'}')`;lab='■ Finish';}
+  else if(isWorkB(b)){fn=`startPlanBlock('${b.id}')`;lab='▶ Start';}
+  else if(planCat(b)==='exercise'){fn=`planOpenWorkout('${b.id}')`;lab='▶ Go';}
+  else{fn=`planMarkDone('${b.id}')`;lab='✓ Done';}
+  const tag=cur?(run?'IN PROGRESS':pa?'PAUSED':'NOW'):'NEXT · IN '+fmt(s0-nowM).toUpperCase();
+  return `<div style="display:flex;align-items:center;gap:10px;padding:12px;margin-bottom:12px;border-radius:12px;border-left:4px solid ${col};background:color-mix(in srgb,${col} 14%,transparent)"><div style="flex:1;min-width:0;cursor:pointer" onclick="showPlanModal('${b.id}')"><div style="font-size:10px;font-weight:700;letter-spacing:.1em;color:${col}">${tag}</div><div style="font-size:16px;font-weight:700;color:var(--text);word-break:break-word">${planIcon(b)} ${escapeHtml(b.title)}</div><div style="font-size:11px;color:var(--muted)">${b.pStart}–${min2hm(s0+b.pMin)} · ${fmt(b.pMin)}</div></div><button class="plan-btn pri" style="flex:0 0 auto;padding:12px 16px;font-size:15px" onclick="${fn}">${lab}</button></div>`;
+}
+function planFreeSlot(id){
+  const b=liveItems(S.plan).find(x=>x.id===id);if(!b)return;
+  const we=phWin(b.date)[1],now=Math.ceil(tsToMytMin(Date.now())/5)*5;
+  const os=liveItems(S.plan).filter(x=>x.date===b.date&&x.id!==id).map(x=>{const s=hm2min(x.pStart)||0;return[s,s+x.pMin];}).sort((p,q)=>p[0]-q[0]);
+  let s=Math.max(now,phWin(b.date)[0]);
+  for(const [a,e] of os){if(e<=s)continue;if(a>=s+b.pMin)break;s=Math.max(s,e);}
+  s=Math.ceil(s/5)*5;
+  if(s+b.pMin>we){alert('No free slot left today for '+fmt(b.pMin)+'.');return;}
+  planMoveAsk(id,s);
+}
 const PLAN_ADD='<button class="ai-add-btn plan-add" style="margin-top:10px" onclick="showPlanModal()" aria-label="Add block">+</button>';
 function renderPlanCard(force){
   const el=document.getElementById('plan-body');if(!el)return;
@@ -2814,7 +2840,7 @@ function renderPlanCard(force){
       info=`<div style="font-size:12px;font-weight:700;color:${e>b.pMin?'#e0524d':col};text-align:right">⏱ ${fmt(e)} / ${fmt(b.pMin)}</div><button class="plan-mini" title="Pause" aria-label="Pause" onclick="event.stopPropagation();pausePlanBlock('${b.id}')">⏸</button>`;
       ck=planCk('run',col,`toggleWork('${b.wtype||'design'}')`,'Stop and finish','■');
     }else{
-      info=`<span style="font-size:11px;color:var(--muted)">${fmt(b.pMin)}</span>`;
+      info=`<span style="font-size:11px;color:var(--muted)">${fmt(b.pMin)}</span>`+((passed&&date===today)?`<button class="plan-mini" title="Move to next free slot" aria-label="Move to next free slot" onclick="event.stopPropagation();planFreeSlot('${b.id}')">⇥</button>`:'');
       const can=work?date===today:date<=today;
       if(!can)ck=planCk('future',col,'','Not yet');
       else if(work)ck=planCk('idle',col,`startPlanBlock('${b.id}')`,'Start','▶');
@@ -2834,7 +2860,7 @@ function renderPlanCard(force){
       <div style="flex-shrink:0;display:flex;align-items:center;gap:6px">${info}</div>${ck}</div>`;
   });
   const rows=planInterleave(blocks,rowArr,date);
-  el.innerHTML=planTimeline(blocks,date)+rows+PLAN_ADD;
+  el.innerHTML=(date===today?planNowCard(blocks,act,pausedAct):'')+planTimeline(blocks,date)+rows+PLAN_ADD;
 }
 
 // ---------- Add / edit block ----------

@@ -1283,6 +1283,17 @@ function installPWA(){
       </div>
     </div>
 
+    <!-- GROUP: Auto detect wake & sleep -->
+    <div class="set-group">
+      <div class="set-group-hdr" onclick="toggleSetGroup('sg-phone')">
+        <span>📱 Auto detect wake &amp; sleep</span><span class="set-group-arrow" id="arr-sg-phone">▾</span>
+      </div>
+      <div class="set-group-body" id="sg-phone">
+        <div id="ph-set-status" style="font-size:13px;color:var(--text);line-height:1.5;margin-bottom:8px">Reads your phone’s screen on/off history (Android only) to find when you wake up and fall asleep.</div>
+        <button onclick="showPhoneModal()" style="width:100%;padding:11px;border-radius:10px;border:1.5px solid var(--work);background:var(--bg3);color:var(--work);font-family:'Rajdhani',sans-serif;font-size:14px;font-weight:700;cursor:pointer">Set up / view</button>
+      </div>
+    </div>
+
     <!-- GROUP: About App -->
     <div class="set-group">
       <div class="set-group-hdr" onclick="toggleSetGroup('sg-about')">
@@ -1294,7 +1305,7 @@ function installPWA(){
         <div class="set-sub">🔄 Updates</div>
         <div id="upd-status" style="font-size:13px;color:var(--text);margin-bottom:10px;line-height:1.5">Not checked yet</div>
         <div style="display:flex;gap:8px;align-items:center">
-          <button onclick="_updDismissed=false;checkForUpdate(true)" style="flex:1;padding:11px;border-radius:10px;border:1.5px solid var(--work);background:var(--bg3);color:var(--work);font-family:'Rajdhani',sans-serif;font-size:14px;font-weight:700;cursor:pointer">Check now</button>
+          <button id="upd-check-btn" onclick="updCheckClick()" style="flex:1;padding:11px;border-radius:10px;border:1.5px solid var(--work);background:var(--bg3);color:var(--work);font-family:'Rajdhani',sans-serif;font-size:14px;font-weight:700;cursor:pointer">Check now</button>
           <label style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--muted)">Auto-apply <input type="checkbox" id="upd-auto" onchange="updSetAuto(this.checked)" style="width:18px;height:18px;accent-color:var(--work)"></label>
         </div>
         <div style="font-size:10px;color:var(--muted);margin-top:8px;line-height:1.5">Checks on open, when you come back to the app, and every 30 min.</div>
@@ -1423,7 +1434,6 @@ function installPWA(){
         <button class="plan-btn" onclick="showCopyModal()">📋 Copy day</button>
         <button class="plan-btn" onclick="showProjectsModal()">📁 Projects</button>
         <button class="plan-btn" onclick="showCalModal()">📅</button>
-        <button class="plan-btn" onclick="showPhoneModal()">📱 Wake/sleep</button>
         <button class="plan-btn" onclick="showWeekReview()">📊 Week review</button>
         </div>
       </div>
@@ -5697,8 +5707,29 @@ async function _updHash(t){
 }
 const APP_VER='__APP_VERSION__';
 function _updStamp(){return new Date().toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});}
+let _updClickBusy=false,_updOkAt=0;
+function updBtnSync(){
+  const b=document.getElementById('upd-check-btn');if(!b)return;
+  const t=(document.getElementById('upd-status')||{}).textContent||'';
+  const recentOk=/^Up to date/.test(t)&&!_updInfo&&Date.now()-_updOkAt<10*60e3;
+  const off=_updClickBusy||recentOk;
+  b.disabled=off;b.textContent=_updClickBusy?'Checking…':(recentOk?'Up to date':'Check now');
+  b.style.opacity=off?'.55':'';b.style.cursor=off?'default':'pointer';
+  b.style.color=off?'var(--muted)':'var(--work)';b.style.borderColor=off?'var(--border)':'var(--work)';
+}
+async function updCheckClick(){
+  if(_updClickBusy)return;
+  _updDismissed=false;_updClickBusy=true;updBtnSync();
+  try{await checkForUpdate(true);}finally{
+    _updClickBusy=false;
+    const t=(document.getElementById('upd-status')||{}).textContent||'';
+    if(/^Up to date/.test(t)&&!_updInfo){_updOkAt=Date.now();setTimeout(updBtnSync,10*60e3+500);}
+    updBtnSync();
+  }
+}
 function _updSay(m,persist){
   const el=document.getElementById('upd-status');if(el)el.textContent=m;
+  setTimeout(updBtnSync,0);
   if(persist){try{localStorage.setItem('owlf_upd_status',m);}catch(e){}}
   const dot=document.getElementById('upd-dot');if(dot)dot.textContent=_updInfo?'● update':'';
 }
@@ -6721,11 +6752,12 @@ async function phRefresh(){
     localStorage.setItem(PH_KEY,JSON.stringify({days,at:now}));
     try{phFillLife(days);}catch(e){console.warn('life autofill',e);}
     try{renderPlanHeader();}catch(e){}
+    try{const s=document.getElementById('ph-set-status'),d=days[tk()]||{};if(s)s.textContent='On · today: woke '+(d.wake!=null?min2hm(Math.round(d.wake)%1440):'—')+(d.sleep!=null?' · slept '+min2hm(Math.round(d.sleep)%1440):'');}catch(e){}
     return{granted:true,days};
   }catch(e){console.warn('phone use',e);return{granted:false,error:String((e&&e.message)||e)};}
 }
 async function showPhoneModal(){
-  const H=t=>`<h3 style="color:#7aa2f7">📱 Wake & sleep from phone</h3>${t}`;
+  const H=t=>`<h3 style="color:#7aa2f7">📱 Auto detect wake & sleep</h3>${t}`;
   if(!OwlfN){showModal(H('<p style="font-size:13px;color:var(--muted)">This works in the Android app only.</p><button class="plan-btn" onclick="closeModal()">Close</button>'));return;}
   showModal(H('<p style="font-size:13px;color:var(--muted)">Checking…</p>'));
   const r=await phRefresh();

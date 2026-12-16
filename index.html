@@ -2783,8 +2783,13 @@ function planNowCard(blocks,act,pausedAct){
   else if(isWorkB(b)){fn=`startPlanBlock('${b.id}')`;lab='▶ Start';}
   else if(planCat(b)==='exercise'){fn=`planOpenWorkout('${b.id}')`;lab='▶ Go';}
   else{fn=`planMarkDone('${b.id}')`;lab='✓ Done';}
+  const POOL=[['Journal / top 3 tasks',5],['Clear messages & inbox',10],['Budget check',10],['Language lesson',10],['Flashcards',15],['Read an article',15],['Course lesson',25],['Podcast episode',30],['Read a book chapter',30]];
+  let hint='';
+  if(cur&&/commute/i.test(b.sub||'')){const rem=s0+b.pMin-nowM;
+    if(rem>=5){const k=Math.floor(Date.now()/36e5),fit=POOL.filter(x=>x[1]<=rem).sort((p,q)=>q[1]-p[1]||((p[0].length+k)%3)-((q[0].length+k)%3)).slice(0,3);
+      hint=`<div style="font-size:11px;color:var(--muted);margin-top:4px">⏳ ${rem}m left — fits: ${fit.map(x=>escapeHtml(x[0])+' ('+x[1]+'m)').join(' · ')}</div>`;}}
   const tag=cur?(run?'IN PROGRESS':pa?'PAUSED':'NOW'):'NEXT · IN '+fmt(s0-nowM).toUpperCase();
-  return `<div style="display:flex;align-items:center;gap:10px;padding:12px;margin-bottom:12px;border-radius:12px;border-left:4px solid ${col};background:color-mix(in srgb,${col} 14%,transparent)"><div style="flex:1;min-width:0;cursor:pointer" onclick="showPlanModal('${b.id}')"><div style="font-size:10px;font-weight:700;letter-spacing:.1em;color:${col}">${tag}</div><div style="font-size:16px;font-weight:700;color:var(--text);word-break:break-word">${planIcon(b)} ${escapeHtml(b.title)}</div><div style="font-size:11px;color:var(--muted)">${b.pStart}–${min2hm(s0+b.pMin)} · ${fmt(b.pMin)}</div></div><button class="plan-btn pri" style="flex:0 0 auto;padding:12px 16px;font-size:15px" onclick="${fn}">${lab}</button></div>`;
+  return `<div style="display:flex;align-items:center;gap:10px;padding:12px;margin-bottom:12px;border-radius:12px;border-left:4px solid ${col};background:color-mix(in srgb,${col} 14%,transparent)"><div style="flex:1;min-width:0;cursor:pointer" onclick="showPlanModal('${b.id}')"><div style="font-size:10px;font-weight:700;letter-spacing:.1em;color:${col}">${tag}</div><div style="font-size:16px;font-weight:700;color:var(--text);word-break:break-word">${planIcon(b)} ${escapeHtml(b.title)}</div><div style="font-size:11px;color:var(--muted)">${b.pStart}–${min2hm(s0+b.pMin)} · ${fmt(b.pMin)}</div>${hint}</div><button class="plan-btn pri" style="flex:0 0 auto;padding:12px 16px;font-size:15px" onclick="${fn}">${lab}</button></div>`;
 }
 function planFreeSlot(id){
   const b=liveItems(S.plan).find(x=>x.id===id);if(!b)return;

@@ -70,6 +70,7 @@ let _uid=null;
 document.addEventListener('visibilitychange',()=>{
   if(document.visibilityState==='visible'){
     if(typeof pullActiveFromFirestore==='function') pullActiveFromFirestore();
+    if(typeof pullRecentCloud==='function') pullRecentCloud();   // wake/sleep, sessions, goals changed on another device
     if(typeof _lastInteraction!=='undefined') _lastInteraction=Date.now();
     if(typeof _checkIdle==='function') _checkIdle();
   } else {
@@ -86,7 +87,8 @@ auth.onAuthStateChanged(user=>{
   if(user){
     _uid=user.uid;
     updateFirebaseUI(user);
-    restoreFromFirestore();
+    _restoreDone=false;_restoreOK=false;_rsAt=Date.now();
+    restoreFromFirestore().then(startDayListeners);   // then keep days / sessions / goals live
     pullActiveFromFirestore();  // ← ADD THIS LINE
     syncTodos().then(startTodoListener);
     syncPlanner().then(startPlannerListener);
@@ -96,6 +98,8 @@ auth.onAuthStateChanged(user=>{
     stopPlannerListener();
     stopWorkoutListener();
     stopExMetaListener();
+    stopDayListeners();
+    _restoreDone=false;
     _uid=null;
     updateFirebaseUI(null);
   }
@@ -136,28 +140,177 @@ function updateFirebaseUI(user){
   }
 }
 
-// Delta sync — only today's day + meta
+// ═══ DAY / SESSION / SETTINGS SYNC — 3-way, field level ═══
+// Each device remembers what every cloud field looked like the last time it synced (S._base).
+//  • pull: a field this device has not touched since then takes the cloud value (so a wake time changed on the web arrives);
+//          a field edited here and not pushed yet stays, and is pushed next.
+//  • push: only fields that differ from that memory are written, so a stale copy can never overwrite a newer edit from another
+//          device; a field cleared here is deleted in the cloud.
+// "Empty" (0, '', false, [], {}) counts as absent for day fields, matching stripDay (local storage never keeps empties).
+// Journal / emergency notes ride along in the day doc as `jrnl` / `emrg`. Sessions are merged as sets (added / removed).
+const _BASE_DAYS=45;            // days of history kept in sync live (older days are fetched at login only)
+const _EMPTY='∅';
+const _META_KEYS=['workMin','sleepTarget','exTarget','medalTarget','projectTypes','uiStyle','weekStart','ratioSelections','aiTasks','urgentAfter','restSec','wUnit','ratioMetrics'];
+let _restoreDone=false,_restoreOK=false,_restoreBusy=false,_rsAt=Date.now(),_dsUnsub=[],_dsFrom=null;   // _restoreOK = the login restore really read the cloud
+function _cloudReady(){return _restoreDone||Date.now()-_rsAt>20000;}   // never push before we have looked at the cloud (stale-overwrite guard)
+function _B(){const b=S._base||(S._base={});if(!b.days)b.days={};if(!b.sess)b.sess={};if(b.meta===undefined)b.meta=null;return b;}
+function _isEmptyV(v){
+  if(v===undefined||v===null||v===''||v===false||v===0)return true;
+  if(Array.isArray(v))return !v.length;
+  if(typeof v==='object')return Object.values(v).every(x=>!x);   // {} and wasted:{design:0,…}
+  return false;
+}
+function _fh(v,keepEmpty){   // short hash of a field's value; _EMPTY = absent
+  if(keepEmpty?(v===undefined||v===null):_isEmptyV(v))return _EMPTY;
+  const s=JSON.stringify(v);let h=5381;
+  for(let i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))|0;
+  return (h>>>0).toString(36)+'.'+s.length.toString(36);
+}
+const _clean=x=>JSON.parse(JSON.stringify(x));
+function _dayView(k){
+  const d=Object.assign({},(S.daily&&S.daily[k])||{});delete d._ts;
+  const j=S.journals&&S.journals[k];if(j)d.jrnl=j;
+  const e=S.emergency&&S.emergency[k];if(e&&e.length)d.emrg=e;
+  return d;
+}
+function _dayApply(k,f,v){   // v===undefined → the field was cleared in the cloud
+  if(f==='jrnl'){if(!S.journals)S.journals={};if(v===undefined)delete S.journals[k];else S.journals[k]=v;return;}
+  if(f==='emrg'){if(!S.emergency)S.emergency={};if(v===undefined)delete S.emergency[k];else S.emergency[k]=v;return;}
+  const d=ensureDay(k);
+  if(v!==undefined){d[f]=v;return;}
+  const c=d[f];if(c===undefined)return;
+  d[f]=Array.isArray(c)?[]:typeof c==='number'?0:typeof c==='boolean'?false:typeof c==='string'?((f==='wakeTime'||f==='sleepTime')?null:''):(c&&typeof c==='object')?(f==='wasted'?{design:0,games:0,clients:0}:{}):null;
+}
+function _fsDelta(view,base,keepEmpty){   // what differs from the last synced state → {set, del, snap}
+  const set={},del=[],snap={};
+  Object.keys(view).forEach(f=>{if(f==='_ts')return;const h=_fh(view[f],keepEmpty);if(h!==_EMPTY)snap[f]=h;});
+  if(!base){Object.keys(snap).forEach(f=>{set[f]=view[f];});return{set,del,snap};}
+  Object.keys(snap).forEach(f=>{if(base[f]!==snap[f])set[f]=view[f];});
+  Object.keys(base).forEach(f=>{if(!snap[f])del.push(f);});
+  return{set,del,snap};
+}
+// merge a cloud day doc into the local day; returns the list of fields that changed here
+function _dayMerge(k,R){
+  const B=_B().days[k]||null,view=_dayView(k),nb=Object.assign({},B||{}),changed=[];
+  new Set([...Object.keys(R),...Object.keys(nb)]).forEach(f=>{
+    if(f==='_ts')return;
+    const rh=_fh(R[f]),lh=_fh(view[f]);
+    if(rh===lh){if(rh===_EMPTY)delete nb[f];else nb[f]=rh;return;}
+    let take;
+    if(B)take=lh===(B[f]||_EMPTY);          // untouched here since the last sync → the cloud is newer
+    else take=rh!==_EMPTY;                  // first sight of this day: cloud wins, but keep what only exists here
+    if(!take)return;                        // edited here, not pushed yet → keep it; it is pushed next
+    let rv=R[f];
+    if(!B&&typeof rv==='number'&&typeof view[f]==='number')rv=Math.max(rv,view[f]);   // first sight: never lose tracked minutes
+    _dayApply(k,f,rh===_EMPTY?undefined:rv);
+    if(rh===_EMPTY)delete nb[f];else nb[f]=rh;   // base = what the cloud has (a kept-larger local number is then pushed back up)
+    changed.push(f);
+  });
+  _B().days[k]=nb;
+  return changed;
+}
+const _sk=s=>[s.start||'',s.ts||'',s.type||'',s.dur||0,s.proj||''].join('|');
+function _sessMerge(k,R){   // sessions as a set: remote additions arrive, remote removals apply, local changes stay until pushed
+  if(!S.sessions)S.sessions={};
+  const L=S.sessions[k]||(S.sessions[k]=[]),B=_B().sess[k],rk=R.map(_sk),lset=new Set(L.map(_sk)),rset=new Set(rk);let ch=false;
+  if(B){
+    const bset=new Set(B);
+    R.forEach((s,i)=>{if(!lset.has(rk[i])&&!bset.has(rk[i])){L.push(s);ch=true;}});
+    for(let i=L.length-1;i>=0;i--){const x=_sk(L[i]);if(bset.has(x)&&!rset.has(x)){L.splice(i,1);ch=true;}}
+  }else R.forEach((s,i)=>{if(!lset.has(rk[i])){L.push(s);ch=true;}});
+  if(ch)L.sort((a,b)=>String(a.start||a.ts||'').localeCompare(String(b.start||b.ts||'')));
+  _B().sess[k]=rk;
+  return ch;
+}
+function _metaView(){const o={};_META_KEYS.forEach(k=>{if(S[k]!==undefined)o[k]=S[k];});return o;}
+function _metaMerge(R){   // synced settings (work goal, sleep target, …): same rule as day fields
+  const B=_B().meta||null,nb=Object.assign({},B||{}),view=_metaView(),changed=[];
+  _META_KEYS.forEach(f=>{
+    if(R[f]===undefined||R[f]===null)return;       // cloud has no value → keep ours (pushed later)
+    const rh=_fh(R[f],true),lh=_fh(view[f],true);
+    if(rh===lh){nb[f]=rh;return;}
+    if(B&&lh!==(B[f]||_EMPTY))return;               // edited here, not pushed yet
+    S[f]=R[f];nb[f]=rh;changed.push(f);
+  });
+  _B().meta=nb;
+  return changed;
+}
+function _stageDay(batch,k){   // queue this day's changed fields + sessions; returns a callback that records the new base after commit
+  // never saw this day in the cloud and the restore failed (offline start): pushing would overwrite newer cloud data → wait
+  if(!_B().days[k]&&!_restoreOK&&k<yd())return null;
+  const d=_fsDelta(_dayView(k),_B().days[k]);
+  const sl=(S.sessions&&S.sessions[k])||[],sk=sl.map(_sk),bs=_B().sess[k];
+  const sDirty=bs?(sk.slice().sort().join('\n')!==bs.slice().sort().join('\n')):sk.length>0;
+  const dDirty=Object.keys(d.set).length>0||d.del.length>0;
+  if(!dDirty&&!sDirty)return null;
+  const FV=firebase.firestore.FieldValue;
+  if(dDirty){const w=_clean(d.set);d.del.forEach(f=>{w[f]=FV.delete();});w._ts=FV.serverTimestamp();batch.set(db.doc(`users/${_uid}/days/${k}`),w,{merge:true});}
+  if(sDirty)batch.set(db.doc(`users/${_uid}/sessions/${k}`),{list:_clean(sl)});
+  return()=>{_B().days[k]=d.snap;_B().sess[k]=sk;};
+}
+function _pruneBase(cut){['days','sess'].forEach(n=>Object.keys(_B()[n]).forEach(k=>{if(k<cut)delete _B()[n][k];}));}
 async function syncToFirestore(){
   if(!_uid)return;
+  if(!_cloudReady()){clearTimeout(syncToFirestore._w);syncToFirestore._w=setTimeout(syncToFirestore,2000);return;}
   try{
-    const today=tk();
-    const yesterday=yd();
-    const dayData=S.daily[today]||{};
-    
-    const meta={workStreak:S.work.streak||0,sleepStreak:S.life.sleepStreak||0,exStreak:S.exercise.streak||0,workMin:S.workMin||180,sleepTarget:S.sleepTarget||7,exTarget:S.exTarget||100,medalTarget:S.medalTarget||25,projectTypes:S.projectTypes||[],uiStyle:S.uiStyle||'owlf',weekStart:S.weekStart||0,ratioSelections:S.ratioSelections||{},recentSessions:S.recentSessions||[],aiTasks:S.aiTasks||[],urgentAfter:S.urgentAfter||'10:00',exRuleFrom:S.exRuleFrom||null,pgDeload:S.pgDeload||null};
-    const batch=db.batch();
-    batch.set(db.doc(`users/${_uid}/days/${today}`),{...dayData,_ts:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
-    // Also sync yesterday in case heavy/sleep sessions crossed midnight
-    const ydayData=S.daily[yesterday];
-    if(ydayData)batch.set(db.doc(`users/${_uid}/days/${yesterday}`),{...ydayData,_ts:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
-    // Also sync today's sessions
-    const sess=S.sessions[today]||[];
-    if(sess.length)batch.set(db.doc(`users/${_uid}/sessions/${today}`),{list:sess},{merge:true});
+    const today=tk(),cut=addDaysKey(today,-_BASE_DAYS);
+    const md=_fsDelta(_metaView(),_B().meta,true);
+    const meta={workStreak:S.work.streak||0,sleepStreak:S.life.sleepStreak||0,exStreak:S.exercise.streak||0,recentSessions:S.recentSessions||[],exRuleFrom:S.exRuleFrom||null,pgDeload:S.pgDeload||null};
+    Object.assign(meta,_clean(md.set));
+    const batch=db.batch(),done=[];
+    const keys=new Set([today,yd()]);
+    Object.keys(S.daily||{}).forEach(k=>{if(k>=cut)keys.add(k);});
+    Object.keys(_B().sess).forEach(k=>{if(k>=cut)keys.add(k);});
+    keys.forEach(k=>{const f=_stageDay(batch,k);if(f)done.push(f);});
     batch.set(db.doc(`users/${_uid}/meta/data`),meta,{merge:true});
     await batch.commit();
+    done.forEach(f=>f());_B().meta=md.snap;_pruneBase(cut);
+    if(done.length||Object.keys(md.set).length)save(true);
     const lbl=document.getElementById('fb-sync-lbl');
     if(lbl)lbl.textContent='☁ '+new Date().toLocaleTimeString();
   }catch(e){console.warn('Firestore sync failed:',e);}
+}
+// apply what the cloud holds (login restore, live listeners, resume) → refresh whatever changed
+function _applyCloud(dayDocs,sessDocs,metaR){
+  let any=false,wake=false,style=false;
+  dayDocs.forEach(([k,R])=>{R=Object.assign({},R);delete R._ts;const ch=_dayMerge(k,R);if(ch.length){any=true;if(k===tk()&&ch.includes('wakeTime'))wake=true;}});
+  sessDocs.forEach(([k,R])=>{if(_sessMerge(k,(R&&R.list)||[]))any=true;});
+  if(metaR){const ch=_metaMerge(metaR);if(ch.length){any=true;if(ch.includes('uiStyle'))style=true;}}
+  if(!any)return false;
+  save(true);
+  clearTimeout(_applyCloud._t);
+  _applyCloud._t=setTimeout(()=>{
+    try{if(wake){const w=(S.daily[tk()]||{}).wakeTime;if(w)scheduleSleepReminder(w);}}catch(e){}
+    try{if(style){applyStyle();if(typeof renderStylePicker==='function')renderStylePicker();}}catch(e){}
+    try{calcWorkStreak();calcSleepStreak();}catch(e){}
+    try{updateWorkUI();updateLifeUI();updateExUI();}catch(e){}
+    try{if(typeof renderPlanCard==='function')renderPlanCard(true);}catch(e){}
+    try{renderReport();}catch(e){}
+  },300);
+  return true;
+}
+function stopDayListeners(){_dsUnsub.forEach(u=>{try{u();}catch(e){}});_dsUnsub=[];_dsFrom=null;}
+function startDayListeners(){   // live: a change made on another device shows up here within seconds
+  stopDayListeners();if(!_uid||!db)return;
+  const from=addDaysKey(tk(),-2),idf=firebase.firestore.FieldPath.documentId();_dsFrom=from;
+  const err=n=>e=>console.warn(n+' listener:',e);
+  const docs=snap=>{const o=[];snap.docChanges().forEach(c=>{if(c.type!=='removed'&&!c.doc.metadata.hasPendingWrites)o.push([c.doc.id,c.doc.data()]);});return o;};
+  _dsUnsub.push(db.collection(`users/${_uid}/days`).where(idf,'>=',from).onSnapshot(s=>_applyCloud(docs(s),[],null),err('days')));
+  _dsUnsub.push(db.collection(`users/${_uid}/sessions`).where(idf,'>=',from).onSnapshot(s=>_applyCloud([],docs(s),null),err('sessions')));
+  _dsUnsub.push(db.doc(`users/${_uid}/meta/data`).onSnapshot(s=>{if(s.exists&&!s.metadata.hasPendingWrites)_applyCloud([],[],s.data());},err('meta')));
+}
+async function pullRecentCloud(){   // on app resume: don't wait for the listener to wake up
+  if(!_uid||!db||!_restoreDone)return;
+  if(!_restoreOK){restoreFromFirestore().then(startDayListeners);return;}   // the login restore failed (was offline) → retry now
+  try{
+    const from=addDaysKey(tk(),-2),idf=firebase.firestore.FieldPath.documentId(),opt={source:'server'};
+    const [dd,ss,mm]=await Promise.all([
+      db.collection(`users/${_uid}/days`).where(idf,'>=',from).get(opt),
+      db.collection(`users/${_uid}/sessions`).where(idf,'>=',from).get(opt),
+      db.doc(`users/${_uid}/meta/data`).get(opt)]);
+    _applyCloud(dd.docs.map(d=>[d.id,d.data()]),ss.docs.map(d=>[d.id,d.data()]),mm.exists?mm.data():null);
+    if(_dsFrom&&_dsFrom!==from)startDayListeners();   // the date rolled over while we were away
+  }catch(e){console.warn('Cloud pull failed:',e);}
 }
 
   
@@ -387,7 +540,8 @@ async function pullActiveFromFirestore(){
 
 // Restore all days from Firestore on login
 async function restoreFromFirestore(){
-  if(!_uid)return;
+  if(!_uid||_restoreBusy)return;
+  _restoreBusy=true;
   try{
     // Restore meta
     const metaDoc=await db.doc(`users/${_uid}/meta/data`).get();
@@ -399,47 +553,33 @@ async function restoreFromFirestore(){
       if(m.workStreak!==undefined)S.work.streak=m.workStreak;
       if(m.sleepStreak!==undefined)S.life.sleepStreak=m.sleepStreak;
       if(m.exStreak!==undefined)S.exercise.streak=m.exStreak;
-      if(m.projectTypes)S.projectTypes=m.projectTypes;
-      if(m.uiStyle)S.uiStyle=m.uiStyle;
-      if(m.weekStart!==undefined)S.weekStart=m.weekStart;
-      if(m.ratioSelections)S.ratioSelections=m.ratioSelections;
       if(m.recentSessions)S.recentSessions=m.recentSessions;
-      if(m.aiTasks)S.aiTasks=m.aiTasks;
-      if(m.urgentAfter)S.urgentAfter=m.urgentAfter;
       if(m.exRuleFrom&&(!S.exRuleFrom||m.exRuleFrom<S.exRuleFrom))S.exRuleFrom=m.exRuleFrom;
       if(m.pgDeload&&(!S.pgDeload||m.pgDeload.from>S.pgDeload.from))S.pgDeload=m.pgDeload;
+      // goals & settings (work goal, sleep target, …) — these were pushed but never restored before
+      _metaMerge(m);
     }
-    // Restore all days
+    // Restore days: the last _BASE_DAYS merge field by field against what this device last synced
+    // (a stale cloud copy never clobbers an unpushed local edit; a newer cloud edit replaces an untouched local one).
+    // Older days: cloud wins, as before.
     const days=await db.collection(`users/${_uid}/days`).get();
     if(!S.daily)S.daily={};
-    const _today=tk(),_yday=yd();
+    const _today=tk(),_cut=addDaysKey(_today,-_BASE_DAYS);
     days.forEach(doc=>{
-      const k=doc.id;
-      if(!S.daily)S.daily={};   // ← ADD THIS
-      const remote=doc.data();
+      const k=doc.id,remote=doc.data();
       delete remote._ts;
-      if(!S.daily[k]){
-        S.daily[k]=remote;
-      } else if(k===_today||k===_yday){
-        // Today/yesterday can have local edits that haven't reached Firestore yet
-        // (offline session, or a refresh that outran the 3s debounced sync). A
-        // stale remote copy must never clobber a field we already have locally —
-        // only fill in fields this device doesn't have a value for yet.
-        Object.keys(remote).forEach(fk=>{
-          const lv=S.daily[k][fk];
-          const isEmpty=(lv===undefined||lv===null||lv===''||(Array.isArray(lv)&&lv.length===0));
-          if(isEmpty)S.daily[k][fk]=remote[fk];
-        });
-      } else {
-        Object.assign(S.daily[k],remote);
-      }
+      if(k>=_cut){_dayMerge(k,remote);return;}
+      if(!S.daily[k])S.daily[k]=remote;
+      else Object.assign(S.daily[k],remote);
     });
-    
-    // Restore sessions
+
+    // Restore sessions (recent days merge as sets; older days only fill in when missing)
     const sess=await db.collection(`users/${_uid}/sessions`).get();
     sess.forEach(doc=>{
-      const k=doc.id;
-      if(!S.sessions[k]&&doc.data().list)S.sessions[k]=doc.data().list;
+      const k=doc.id,list=doc.data().list;
+      if(!list)return;
+      if(k>=_cut)_sessMerge(k,list);
+      else if(!S.sessions[k])S.sessions[k]=list;
     });
     // Recalculate sleepHours for any day that has wakeTime but missing sleepHours
     Object.keys(S.daily).forEach(k=>{
@@ -480,8 +620,10 @@ async function restoreFromFirestore(){
     });
   }
   console.log('Firestore restore done');
-    
+  _restoreOK=true;
+
   }catch(e){console.warn('Firestore restore failed:',e);}
+  finally{_restoreDone=true;_restoreBusy=false;}
 }
 </script>
   
@@ -2197,11 +2339,10 @@ function stripForSave(s){
   return out;
 }
 
-function save(){
-  // delta sync after local save (debounced 3s)
-  clearTimeout(save._t);
-  save._t=setTimeout(syncToFirestore,3000);
-  
+function save(noSync){
+  // delta sync after local save (debounced 3s). save(true) = persist only (used when applying what the cloud just told us)
+  if(!noSync){clearTimeout(save._t);save._t=setTimeout(syncToFirestore,3000);}
+
   const stripped=stripForSave(S);
   const json=JSON.stringify(stripped);
   const compressed=LZString.compress(json);
@@ -4034,13 +4175,14 @@ function saveNap(){
   
 function scheduleSleepReminder(wakeTimeStr){
   // Notify to sleep 17 hours after wake time (to maintain ~7h sleep cycle)
+  clearTimeout(scheduleSleepReminder._t);   // a changed wake time (here or synced from another device) replaces the old reminder
   const{h,m}=parseHM(wakeTimeStr);
   const wakeMs=new Date();wakeMs.setHours(h,m,0,0);
   if(wakeMs<Date.now())wakeMs.setDate(wakeMs.getDate()+1);
   const sleepTarget=new Date(wakeMs.getTime()+(24-(S.sleepTarget||7))*3600*1000);
   const msUntil=sleepTarget.getTime()-Date.now();
   if(msUntil>0&&msUntil<86400000){
-    setTimeout(()=>{
+    scheduleSleepReminder._t=setTimeout(()=>{
       if(getNotifPref('sleep'))sendNotif('🌙 Time to Sleep','Sleep now to keep your 7h+ streak! Target: '+timeStr(sleepTarget),'owlf-sleep');
     },msUntil);
   }
@@ -5989,11 +6131,11 @@ function teSaveSleep(dateKey){
 }
 async function teSyncDay(dk){
   if(typeof _uid==='undefined'||!_uid)return;
+  if(!_cloudReady()){setTimeout(()=>teSyncDay(dk),2000);return;}
   try{
-    const b=db.batch();
-    b.set(db.doc(`users/${_uid}/days/${dk}`),{...(S.daily[dk]||{}),_ts:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
-    b.set(db.doc(`users/${_uid}/sessions/${dk}`),{list:(S.sessions&&S.sessions[dk])||[]});
-    await b.commit();
+    const b=db.batch(),done=_stageDay(b,dk);   // only what changed (incl. fields cleared in the editor)
+    if(!done)return;
+    await b.commit();done();save(true);
   }catch(e){console.warn('Day sync failed',e);}
 }
 function teAfter(dk,alsoSync){

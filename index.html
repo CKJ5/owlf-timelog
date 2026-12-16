@@ -3642,6 +3642,18 @@ function showCalModal(){
 const OwlfN=NATIVE?Capacitor.registerPlugin('Owlf'):null;
 const AppN=NATIVE?Capacitor.registerPlugin('App'):null;
 let _nsSig='',_alSig='',_testAlarm=null;
+// Today's plan blocks for the home-screen widget (Now / Next card + day bar)
+function wgPlanSnap(){
+  try{
+    const t=tk(),cs=getComputedStyle(document.documentElement),col=n=>(cs.getPropertyValue(n)||'').trim();
+    const C={work:col('--work')||'#4f9dff',life:col('--life')||'#3fa66b',exercise:col('--ex')||'#e8590c'};
+    const bl=liveItems(S.plan).filter(x=>!x.draft&&x.date===t).sort((a,c)=>(hm2min(a.pStart)||0)-(hm2min(c.pStart)||0));
+    const pidA=Object.values(S.active||{}).find(a=>a&&a.planId);
+    const [ws,we]=phWin(t);
+    return{date:t,ws,we,pid:pidA?pidA.planId:'',blocks:bl.slice(0,40).map(b=>{const s=hm2min(b.pStart)||0,c=planCat(b);
+      return{id:b.id,t:b.title,s,e:s+b.pMin,c:C[c],k:isWorkB(b)?'w':(c==='exercise'?'x':'l'),d:b.aMin!=null?1:0};})};
+  }catch(e){return{};}
+}
 function nextPlanText(){
   const today=tk(),now=tsToMytMin(Date.now());
   const b=liveItems(S.plan).filter(x=>!x.draft&&x.date===today&&x.aMin==null&&!x.aStart&&(hm2min(x.pStart)||0)>=now-15)
@@ -3654,6 +3666,7 @@ function pushNative(force){
   try{
     const list=getActiveList().filter(a=>!(a.ref==='workout'&&Date.now()-a.start>16*3600*1000)),d=getToday(),first=list[0];
     const st={running:first?{label:first.label,start:first.start,ref:first.ref||'other'}:null,count:list.length,
+      ...wgPlanSnap(),
       workMin:(d.design||0)+(d.games||0)+(d.clients||0),workTarget:S.workMin||0,exTotal:d.exTotal||0,exTarget:S.exTarget||0,next:nextPlanText()};
     const sig=JSON.stringify(st);
     if(!force&&sig===_nsSig)return;
@@ -3722,6 +3735,9 @@ function applyNativeAction(a){
       goTab(3);
       if(activeWorkout())openWorkout();else wkStart([]);
       break;
+    case 'planStart':if(ref){goTab(0);startPlanBlock(ref);}break;
+    case 'planOpen':if(ref){goTab(0);planOpenWorkout(ref);}break;
+    case 'planDone':{const b=ref&&liveItems(S.plan).find(x=>x.id===ref);if(b&&b.aMin==null)planMarkDone(ref);break;}
     case 'plan':goTab(0);showPlanModal();break;
     case 'todo':showAddTodo();break;
   }

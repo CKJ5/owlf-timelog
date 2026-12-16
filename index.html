@@ -226,9 +226,9 @@ function mergeById(a,b){
   return [...map.values()].filter(t=>!(t.deleted&&(t.updated||0)<cutoff)).sort((x,y)=>x.id<y.id?-1:x.id>y.id?1:0);
 }
 const _plSig=l=>(l||[]).map(t=>t.id+':'+(t.updated||0)).sort().join('|');
-let _plSyncBusy=false,_plSyncAgain=false,_plUnsub=null;
+let _plSyncBusy=false,_plSyncAgain=false,_plUnsub=null,_plSynced=false;
 function _plRef(){return db.doc(`users/${_uid}/meta/planner`);}
-function _plRefresh(){if(typeof renderPlanCard==='function')renderPlanCard(true);if(typeof renderPva==='function')renderPva();}
+function _plRefresh(){if(typeof planAutoDraft==='function')planAutoDraft();if(typeof renderPlanCard==='function')renderPlanCard(true);if(typeof renderPva==='function')renderPva();}
 async function syncPlanner(){
   if(!_uid||!db)return;
   if(_plSyncBusy){_plSyncAgain=true;return;}
@@ -242,6 +242,7 @@ async function syncPlanner(){
       tx.set(_plRef(),{blocks:mb,projects:mp,_ts:firebase.firestore.FieldValue.serverTimestamp()});
     });
     S.plan=mergeById(S.plan,mb);S.projects=mergeById(S.projects,mp);
+    _plSynced=true;
     save();_plRefresh();
   }catch(e){console.warn('Planner sync failed (will retry):',e);}
   finally{
@@ -253,7 +254,7 @@ function startPlannerListener(){
   if(!_uid||!db||_plUnsub)return;
   _plUnsub=_plRef().onSnapshot(snap=>{
     if(!snap.exists||snap.metadata.hasPendingWrites)return;
-    const r=snap.data();
+    const r=snap.data();_plSynced=true;
     const mb=mergeById(S.plan,r.blocks),mp=mergeById(S.projects,r.projects);
     if(_plSig(mb)!==_plSig(S.plan)||_plSig(mp)!==_plSig(S.projects)){S.plan=mb;S.projects=mp;save();_plRefresh();}
     if(_plSig(mb)!==_plSig(r.blocks)||_plSig(mp)!==_plSig(r.projects))setTimeout(syncPlanner,300);
@@ -2728,6 +2729,7 @@ function planNav(delta){
   const [y,m,d]=pDate().split('-').map(Number);
   planDate=new Date(Date.UTC(y,m-1,d+delta*7)).toISOString().slice(0,10);
   if(planDate===tk())planDate=null;
+  planAutoDraft();
   renderPlanCard(true);renderPlanExtras();
 }
 function suggestStart(date){
@@ -2755,7 +2757,7 @@ function planTimeline(blocks,date){
   let grid='';
   for(let m=lo;m<=hi;m+=step)grid+=`<div style="position:absolute;left:${x(m)}%;top:0;bottom:0;border-left:1px dashed var(--border)"></div><div style="position:absolute;left:${x(m)}%;bottom:-13px;font-size:8px;color:var(--muted);transform:translateX(-50%)">${pad(Math.floor(m/60)%24)}</div>`;
   if(nowMin!=null&&nowMin>=lo&&nowMin<=hi)grid+=`<div style="position:absolute;left:${x(nowMin)}%;top:-3px;bottom:-3px;width:2px;background:#e0524d;border-radius:2px;z-index:3"></div>`;
-  const planBars=segs.map(s=>`<div style="position:absolute;left:${x(s.ps)}%;width:${((s.pe-s.ps)/T*100).toFixed(2)}%;top:0;bottom:0;border:1.5px solid ${PL_COL[planCat(s.b)]};background:color-mix(in srgb,${PL_COL[planCat(s.b)]} 18%,transparent);border-radius:4px"></div>`).join('');
+  const planBars=segs.map(s=>`<div style="position:absolute;left:${x(s.ps)}%;width:${((s.pe-s.ps)/T*100).toFixed(2)}%;top:0;bottom:0;border:1.5px ${s.b.draft?'dashed':'solid'} ${PL_COL[planCat(s.b)]};background:color-mix(in srgb,${PL_COL[planCat(s.b)]} ${s.b.draft?7:18}%,transparent);border-radius:4px;${s.b.draft?'opacity:.55':''}"></div>`).join('');
   const actBars=segs.filter(s=>s.as!=null).map(s=>{const dv=s.b.aEnd?blockDev(s.b):null;return`<div style="position:absolute;left:${x(s.as)}%;width:${Math.max(.8,(s.ae-s.as)/T*100).toFixed(2)}%;top:0;bottom:0;background:${!isWorkB(s.b)?PL_COL[planCat(s.b)]:(s.b.aEnd?devColor(dv):'var(--work)')};border-radius:4px;${s.b.aEnd?'':'opacity:.7'}"></div>`;}).join('');
   const lane=(lbl,inner)=>`<div style="display:flex;align-items:center;gap:6px;margin-bottom:5px"><span style="width:34px;font-size:8px;font-weight:700;letter-spacing:.08em;color:var(--muted)">${lbl}</span><div style="position:relative;flex:1;height:16px;z-index:2">${inner}</div></div>`;
   return `<div style="position:relative;padding-bottom:14px;margin:6px 0 8px"><div style="position:absolute;left:40px;right:0;top:0;bottom:14px;z-index:1">${grid}</div>${lane('PLAN',planBars)}${lane('ACTUAL',actBars)}</div>`;
@@ -2765,8 +2767,9 @@ function planCk(kind,col,onclick,label,glyph){
   const st={idle:'border:2px solid var(--border);background:transparent;color:var(--muted)',future:'border:2px dashed var(--border);background:transparent;opacity:.45',
     run:`border:2px solid ${col};background:${col};color:#06121a;box-shadow:0 0 0 3px color-mix(in srgb,${col} 30%,transparent),0 0 12px ${col};animation:ckPulse 1.6s ease-in-out infinite`,
     pause:'border:2px solid #e0a030;background:transparent;color:#e0a030',
+    draft:`border:2px dashed ${col};background:transparent;color:${col};opacity:.9`,
     done:'border:2px solid #3fa66b;background:#3fa66b;color:#fff;box-shadow:0 0 10px color-mix(in srgb,#3fa66b 55%,transparent)'}[kind];
-  const g={idle:glyph||'',future:'',run:glyph||'',pause:glyph||'',done:'✓'}[kind],fs=kind==='idle'||kind==='pause'?'font-size:11px;':'';
+  const g={idle:glyph||'',future:'',run:glyph||'',pause:glyph||'',draft:glyph||'✦',done:'✓'}[kind],fs=kind==='idle'||kind==='pause'||kind==='draft'?'font-size:11px;':'';
   if(!onclick)return `<span style="${base}${st};${fs}" aria-label="${label}">${g}</span>`;
   return `<button style="${base}${st};${fs}cursor:pointer" aria-label="${label}" title="${label}" onclick="event.stopPropagation();${onclick}">${g}</button>`;
 }
@@ -2803,7 +2806,7 @@ function planFreeSlot(id){
 }
 function planReview(){
   const t=tk(),from=addDaysKey(t,-6),nowM=tsToMytMin(Date.now());
-  const bs=liveItems(S.plan).filter(b=>b.date>=from&&b.date<=t&&(b.date<t||(hm2min(b.pStart)||0)+b.pMin<=nowM||b.aMin!=null));
+  const bs=liveItems(S.plan).filter(b=>!b.draft&&b.date>=from&&b.date<=t&&(b.date<t||(hm2min(b.pStart)||0)+b.pMin<=nowM||b.aMin!=null));
   const done=bs.filter(b=>b.aMin!=null),miss=bs.filter(b=>b.aMin==null);
   const cat={};bs.forEach(b=>{const c=planCat(b);(cat[c]=cat[c]||{n:0,d:0});cat[c].n++;if(b.aMin!=null)cat[c].d++;});
   const tips=[],ttl={};miss.forEach(b=>{const k=b.title.trim().toLowerCase();(ttl[k]=ttl[k]||{t:b.title,n:0}).n++;});
@@ -2833,11 +2836,16 @@ function renderPlanCard(force){
   const el=document.getElementById('plan-body');if(!el)return;
   if(planSyncExercise())force=true;
   const date=pDate(),today=tk();
-  const blocks=liveItems(S.plan).filter(b=>b.date===date).sort((a,b)=>(hm2min(a.pStart)||0)-(hm2min(b.pStart)||0));
+  const blocksAll=liveItems(S.plan).filter(b=>b.date===date).sort((a,b)=>(hm2min(a.pStart)||0)-(hm2min(b.pStart)||0));
+  const blocks=blocksAll.filter(b=>!b.draft),drafts=blocksAll.filter(b=>b.draft);   // drafts = unconfirmed suggestions
   const act=Object.keys(S.active||{}).filter(k=>k.startsWith('w_')).map(k=>S.active[k]).filter(a=>a&&a.planId);
   const pausedAct=Object.keys(S.active||{}).filter(k=>k.startsWith('wp_')).map(k=>S.active[k]).filter(a=>a&&a.planId);
-  const sig=date+JSON.stringify(blocks)+act.map(a=>a.planId+a.start).join()+pausedAct.map(a=>a.planId+a.pausedAt).join()+Math.floor(Date.now()/60000);
+  const sig=date+JSON.stringify(blocksAll)+act.map(a=>a.planId+a.start).join()+pausedAct.map(a=>a.planId+a.pausedAt).join()+Math.floor(Date.now()/60000);
   if(!force&&sig===_planSig)return;
+  // don't wipe what the person is typing in the "top 3" card on a timer re-render
+  const _t3={};el.querySelectorAll('[id^="t3-"]').forEach(i=>{_t3[i.id]=i.value;});
+  const _ae=document.activeElement,_t3f=(_ae&&el.contains(_ae)&&_ae.id&&_ae.id.startsWith('t3-'))?_ae.id:null;
+  if(!force&&_t3f)return;
   _planSig=sig;
   renderWorkNext();
   const lbl=document.getElementById('plan-date-lbl');
@@ -2847,9 +2855,13 @@ function renderPlanCard(force){
   const fin=blocks.filter(b=>b.aMin!=null);
   const FP=fin.reduce((s,b)=>s+b.pMin,0),FA=fin.reduce((s,b)=>s+b.aMin,0);
   const urg=blocks.filter(b=>b.urgent),UA=urg.reduce((s,b)=>s+(b.aMin!=null?b.aMin:0),0);
-  if(sum)sum.innerHTML=blocks.length?`Planned <b>${fmt(P-urg.reduce((s,b)=>s+b.pMin,0))}</b>`+(urg.length?` · <span style="color:#e0a030;font-weight:700">⚡ ${urg.length} urgent${UA?' ('+fmt(UA)+')':''}</span>`:'')+(fin.length?` · Done ${fin.length}/${blocks.length} · <span style="color:${devColor((FA-FP)/FP*100)};font-weight:700">${fmt(FA)} vs ${fmt(FP)} (${fmtDev((FA-FP)/FP*100)})</span>`:''):'';
-  if(!blocks.length){el.innerHTML=`<div style="font-size:12px;color:var(--muted);padding:8px 0 2px;line-height:1.6">Plan your day: add blocks with a start time and an estimate. After you work, record the real start/end — the report shows how far off you were.</div>`+PLAN_ADD;return;}
-  const rowArr=blocks.map(b=>{
+  const dTxt=drafts.length?`<span style="color:#e0a030;font-weight:700">✨ ${drafts.length} suggested (${fmt(drafts.reduce((s,b)=>s+b.pMin,0))})</span>`:'';
+  if(sum)sum.innerHTML=blocks.length?`Planned <b>${fmt(P-urg.reduce((s,b)=>s+b.pMin,0))}</b>`+(urg.length?` · <span style="color:#e0a030;font-weight:700">⚡ ${urg.length} urgent${UA?' ('+fmt(UA)+')':''}</span>`:'')+(fin.length?` · Done ${fin.length}/${blocks.length} · <span style="color:${devColor((FA-FP)/FP*100)};font-weight:700">${fmt(FA)} vs ${fmt(FP)} (${fmtDev((FA-FP)/FP*100)})</span>`:'')+(dTxt?' · '+dTxt:''):dTxt;
+  const _restoreT3=()=>{Object.keys(_t3).forEach(id=>{const i=document.getElementById(id);if(i)i.value=_t3[id];});
+    if(_t3f){const i=document.getElementById(_t3f);if(i){i.focus();try{i.setSelectionRange(i.value.length,i.value.length);}catch(e){}}}};
+  if(!blocksAll.length){el.innerHTML=planTop3Card(date,blocks)+`<div style="font-size:12px;color:var(--muted);padding:8px 0 2px;line-height:1.6">Plan your day: add blocks with a start time and an estimate. After you work, record the real start/end — the report shows how far off you were.</div>`+PLAN_ADD;_restoreT3();return;}
+  const rowArr=blocksAll.map(b=>{
+    if(b.draft)return planDraftRow(b);
     const running=act.find(a=>a.planId===b.id);
     const pausedA=pausedAct.find(a=>a.planId===b.id);
     const pe=min2hm((hm2min(b.pStart)||0)+b.pMin);
@@ -2884,6 +2896,7 @@ function renderPlanCard(force){
     if(cur)rowSt=`background:color-mix(in srgb,${col} 15%,transparent);box-shadow:inset 0 0 0 1px ${col},0 0 14px color-mix(in srgb,${col} 40%,transparent);border-radius:10px;`;
     else if(done&&passed)rowSt='opacity:.6;';
     else if(passed)rowSt='filter:grayscale(1);opacity:.5;';
+    if(window._litId===b.id)rowSt+=`box-shadow:0 0 18px ${col},inset 0 0 0 1px ${col};border-radius:10px;transition:box-shadow .4s;`;   // just confirmed — lit up
     const _cd=(b.aMin==null&&!b.aStart&&!running&&!pausedA);
     const alarmBtn=`<button class="plan-mini" title="${b.alarm?'Alarm on — tap to turn off':'Tap to set an alarm at '+b.pStart}" aria-label="Alarm" aria-pressed="${b.alarm?'true':'false'}" onclick="event.stopPropagation();planToggleAlarm('${b.id}')" style="flex-shrink:0;${b.alarm?'background:#e0a030;border-color:#e0a030;color:#1a1000':'background:transparent'}">${b.alarm?'🔔':''}</button>`;
     return `<div class="plan-row" data-pid="${b.id}" ${_cd?'data-drag="1" ':''}onclick="showPlanModal('${b.id}')" style="display:flex;gap:8px;align-items:center;padding:9px 6px 9px 6px;border-bottom:1px solid var(--border);border-left:3px solid ${col};cursor:pointer;${rowSt}">
@@ -2892,8 +2905,161 @@ function renderPlanCard(force){
       <div style="flex:1;min-width:0"><div style="font-size:14px;color:var(--text);word-break:break-word">${b.urgent?'<span style="color:#e0a030">⚡</span> ':''}${planIcon(b)} ${escapeHtml(b.title)}</div>${sub?`<div style="font-size:10px;color:var(--muted);margin-top:1px">${sub}</div>`:''}</div>
       <div style="flex-shrink:0;display:flex;align-items:center;gap:6px">${info}</div>${ck}</div>`;
   });
-  const rows=planInterleave(blocks,rowArr,date);
-  el.innerHTML=(date===today?planNowCard(blocks,act,pausedAct):'')+planTimeline(blocks,date)+rows+PLAN_ADD;
+  const rows=planInterleave(blocksAll,rowArr,date);
+  el.innerHTML=(date===today?planNowCard(blocks,act,pausedAct):'')+(drafts.length?planDraftBanner(date,drafts):planTop3Card(date,blocks))+planTimeline(blocksAll,date)+rows+PLAN_ADD;
+  _restoreT3();
+}
+
+// ═══ DRAFT PLAN — auto-suggested blocks stay semi-transparent until you light them up ═══
+// b.draft=true = unconfirmed suggestion (syncs like any block; b.why = reason, b.gen = when it was generated).
+// Tap ✦ on a row (planConfirmOne) or "Confirm all" → normal block. "Regenerate" only replaces the ones still faded.
+// Drafts never count in stats, alarms, the Now card, insights or history: filter with !b.draft wherever blocks are counted.
+const planDraftsOf=date=>liveItems(S.plan).filter(b=>b.date===date&&b.draft);
+function planCleanDrafts(){   // yesterday's unconfirmed suggestions are stale
+  const t=tk();let ch=false;
+  liveItems(S.plan).forEach(b=>{if(b.draft&&b.date<t){b.deleted=true;touchP(b);ch=true;}});
+  return ch;
+}
+// ranked task ideas for a day: unfinished carry-overs > regular tasks > active projects. `bump` = extra penalty per title (regenerate).
+function planDraftCands(date,bump){
+  const today=tk(),all=liveItems(S.plan).filter(b=>!b.draft),out=[],seen=new Set();
+  const have=new Set(all.filter(b=>b.date===date&&isWorkB(b)).map(b=>b.title.trim().toLowerCase()));
+  const rej=Object.assign({},(S.draftRej&&S.draftRej[date])||{});Object.keys(bump||{}).forEach(k=>{rej[k]=(rej[k]||0)+bump[k];});
+  const ts=typeStats();
+  const ratio=t=>{const s=ts[t||''];return(s&&s.n>=3&&s.p)?Math.min(1.6,Math.max(.7,s.a/s.p)):1;};   // learn from how long this type really takes
+  const r5=m=>Math.max(15,Math.round(m/5)*5);
+  const add=(title,min,why,score,o)=>{
+    const k=(title||'').trim().toLowerCase();if(!k||seen.has(k)||have.has(k))return;seen.add(k);
+    out.push({k,title:title.trim(),min:r5(min),why,score:score-(rej[k]||0)*60,projId:(o&&o.projId)||null,ptype:(o&&o.ptype)||'',wtype:(o&&o.wtype)||'design'});
+  };
+  for(let i=1;i<=3;i++){
+    const k=addDaysKey(date,-i);if(k>today)continue;
+    if(k===today&&tsToMytMin(Date.now())<17*60)continue;   // today isn't over yet — don't call its open blocks "unfinished"
+    all.filter(b=>b.date===k&&!b.urgent&&isWorkB(b)&&b.aMin==null&&!b.aStart).forEach(b=>add(b.title,b.pMin*ratio(b.ptype),'Not finished '+(k===today?'today':i===1?'yesterday':fmtDueDate(k)),100-i*10,b));
+  }
+  const freq={};
+  all.filter(b=>isWorkB(b)&&!b.urgent&&b.aMin!=null&&b.date<=today&&b.date>=addDaysKey(today,-14)).forEach(b=>{
+    const k=b.title.trim().toLowerCase(),o=freq[k]||(freq[k]={t:b.title,n:0,m:[],b});o.n++;o.m.push(b.aMin);});
+  Object.values(freq).filter(o=>o.n>=2).forEach(o=>{o.m.sort((a,b)=>a-b);add(o.t,o.m[Math.floor(o.m.length/2)],'Regular task · done '+o.n+'× lately',50+o.n,o.b);});
+  liveItems(S.projects).filter(p=>!p.done&&p.estMin>0).forEach(p=>{
+    const left=p.estMin-projActualMin(p);if(left>15)add(p.name,Math.min(90,left),'Project · '+fmt(Math.round(left))+' left',40,{projId:p.id,ptype:p.ptype});});
+  return out.sort((a,b)=>b.score-a.score);
+}
+// (re)build the unconfirmed drafts of a day so confirmed + drafts = 3 work tasks. Returns drafts made, 0 = nothing to suggest (old drafts kept), -1 = regenerate found nothing new (old drafts kept).
+function planGenDraft(date,regen){
+  if(!S.plan)S.plan=[];
+  const old=planDraftsOf(date),conf=liveItems(S.plan).filter(b=>b.date===date&&!b.draft);
+  const need=Math.max(0,3-conf.filter(b=>isWorkB(b)&&!b.urgent).length);
+  const bump={};if(regen)old.forEach(b=>{bump[b.title.trim().toLowerCase()]=1;});
+  const cands=planDraftCands(date,bump).slice(0,need);
+  if(!cands.length)return 0;
+  if(regen&&cands.length===old.length&&cands.every(c=>old.some(b=>b.title.trim().toLowerCase()===c.k)))return-1;
+  if(regen){if(!S.draftRej)S.draftRej={};const r=S.draftRej[date]||(S.draftRej[date]={});Object.keys(bump).forEach(k=>{r[k]=(r[k]||0)+1;});}
+  old.forEach(b=>{b.deleted=true;touchP(b);});
+  const pk=planPeakWindow(),placed=conf.map(b=>({pStart:b.pStart,pMin:b.pMin}));
+  let pref=pk?pk.start*60:10*60,budget=Math.max(90,Math.round((S.workMin||180)*1.2))-conf.filter(isWorkB).reduce((s,b)=>s+b.pMin,0),n=0;
+  cands.forEach(c=>{
+    if(budget<25)return;
+    const m=c.min>budget?Math.max(25,Math.floor(budget/5)*5):c.min;budget-=m;
+    const st=planFit(placed,pref,m);
+    const b={id:uid(),gcalP:null,gcalA:null,deleted:false,created:new Date().toISOString(),title:c.title,cat:'work',sub:'',projId:c.projId,ptype:c.ptype,wtype:c.wtype,date,pStart:min2hm(st),pMin:m,aStart:null,aEnd:null,aMin:null,wasted:0,paused:0,urgent:false,draft:true,why:c.why,gen:Date.now()};
+    S.plan.push(b);touchP(b);placed.push({pStart:b.pStart,pMin:b.pMin});pref=st+m+15;n++;
+  });
+  return n;
+}
+// Make sure the day on screen has a suggestion ready (once per day, after the first cloud sync so other devices' plans win).
+function planAutoDraft(){
+  try{
+    if(_uid&&db&&!_plSynced&&navigator.onLine!==false)return false;
+    const t=tk();let ch=planCleanDrafts();
+    if(!S.draftSeen)S.draftSeen={};
+    Object.keys(S.draftSeen).forEach(k=>{if(k<addDaysKey(t,-7))delete S.draftSeen[k];});
+    if(S.draftRej)Object.keys(S.draftRej).forEach(k=>{if(k<addDaysKey(t,-7))delete S.draftRej[k];});
+    const d=pDate();
+    if(d>=t){
+      const bs=liveItems(S.plan).filter(b=>b.date===d),dr=bs.filter(b=>b.draft);
+      if(!bs.length&&!S.draftSeen[d]){S.draftSeen[d]=1;planGenDraft(d);ch=true;}
+      // tomorrow's suggestion made before today ended is stale: refresh it once after 17:00, using what really got done
+      else if(dr.length&&d===addDaysKey(t,1)&&tsToMytMin(Date.now())>=17*60&&dr.every(b=>(b.gen||0)<msFromHM(t,'17:00'))){planGenDraft(d);ch=true;}
+    }
+    if(ch){save();clearTimeout(planAutoDraft._t);planAutoDraft._t=setTimeout(()=>{if(typeof syncPlanner==='function')syncPlanner();},600);}
+    return ch;
+  }catch(e){console.warn('planAutoDraft',e);return false;}
+}
+function planNextDayDraft(date){   // after you lock a day in, pre-plan the next one from what you just decided
+  const nx=addDaysKey(date,1);
+  if(liveItems(S.plan).some(b=>b.date===nx&&!b.draft))return;
+  if(!S.draftSeen)S.draftSeen={};S.draftSeen[nx]=1;planGenDraft(nx);
+}
+function planConfirmOne(id){
+  const b=liveItems(S.plan).find(x=>x.id===id);if(!b||!b.draft)return;
+  b.draft=false;touchP(b);
+  window._litId=id;setTimeout(()=>{window._litId=null;renderPlanCard(true);},1600);
+  if(!planDraftsOf(b.date).length)planNextDayDraft(b.date);
+  plannerChanged();
+  if(S.gcalAuto)gcalPushBlock(b).catch(e=>console.warn('gcal',e));
+}
+function planConfirmAll(date){
+  const ds=planDraftsOf(date);if(!ds.length)return;
+  ds.forEach(b=>{b.draft=false;touchP(b);});
+  planNextDayDraft(date);
+  plannerChanged();
+  if(S.gcalAuto)ds.forEach(b=>gcalPushBlock(b).catch(e=>console.warn('gcal',e)));
+}
+function planRegen(date){   // replaces only the unconfirmed ones; lit (confirmed) tasks stay
+  const r=planGenDraft(date,true);
+  if(r<=0){alert(r<0?'Those are already the best matches for your history. Add your own with ＋, or light the ones you like first.':'Nothing else to suggest right now.');return;}
+  plannerChanged();
+}
+function planSuggest(date){
+  if(!S.draftSeen)S.draftSeen={};S.draftSeen[date]=1;
+  if(!planGenDraft(date)){alert('Nothing to suggest yet — type your own tasks above. After a few days I will learn what you usually work on and how long it really takes.');return;}
+  plannerChanged();
+}
+function planDraftBanner(date,drafts){
+  const mins=drafts.reduce((s,b)=>s+b.pMin,0);
+  return `<div style="margin:8px 0 6px;padding:10px 12px;border:1px dashed #e0a030;border-radius:12px;background:color-mix(in srgb,#e0a030 7%,transparent)">
+    <div style="font-size:13px;font-weight:700;color:#e0a030">✨ Suggested for ${date===tk()?'today':fmtDueDate(date)} · ${drafts.length} unconfirmed (${fmt(mins)})</div>
+    <div style="font-size:11px;color:var(--muted);line-height:1.5;margin:2px 0 8px">Faded = not locked in yet. Tap ✦ on a task to light it up, or confirm everything. Regenerate only replaces the faded ones.</div>
+    <div style="display:flex;gap:8px"><button class="plan-btn pri" style="flex:1" onclick="planConfirmAll('${date}')">✓ Confirm all</button><button class="plan-btn" style="flex:1" onclick="planRegen('${date}')">↻ Regenerate</button></div></div>`;
+}
+function planDraftRow(b){
+  const col=PL_COL[planCat(b)],pe=min2hm((hm2min(b.pStart)||0)+b.pMin),proj=b.projId?projById(b.projId):null;
+  const sub=[b.why?'✨ '+escapeHtml(b.why):'✨ Suggested',proj&&proj.name!==b.title?escapeHtml(proj.name):'',b.ptype?escapeHtml(b.ptype):''].filter(Boolean).join(' · ');
+  return `<div class="plan-row" data-pid="${b.id}" onclick="showPlanModal('${b.id}')" style="display:flex;gap:8px;align-items:center;padding:9px 6px;border-bottom:1px dashed var(--border);border-left:3px dashed ${col};cursor:pointer">
+    <span style="width:26px;flex-shrink:0"></span>
+    <div style="display:flex;gap:8px;align-items:center;flex:1;min-width:0;opacity:.5">
+      <div style="width:42px;flex-shrink:0;font-family:'Space Mono',monospace;font-size:11px;color:var(--muted);line-height:1.4">${b.pStart}<br>${pe}</div>
+      <div style="flex:1;min-width:0"><div style="font-size:14px;color:var(--text);word-break:break-word">${planIcon(b)} ${escapeHtml(b.title)}</div><div style="font-size:10px;color:var(--muted);margin-top:1px">${sub}</div></div>
+      <span style="font-size:11px;color:var(--muted);flex-shrink:0">${fmt(b.pMin)}</span>
+    </div>${planCk('draft',col,`planConfirmOne('${b.id}')`,'Tap to confirm this task','✦')}</div>`;
+}
+// the daily question: your 3 tasks + how long each will take
+function planTop3Card(date,blocks){
+  if(date<tk())return'';
+  const have=blocks.filter(b=>isWorkB(b)&&!b.urgent).length;if(have>=3)return'';
+  const n=3-have,opt=[15,30,45,60,90,120,180].map(m=>`<option value="${m}"${m===60?' selected':''}>${m>=60?(m/60)+'h':m+'m'}</option>`).join('');
+  const rows=Array.from({length:n},(_,i)=>`<div style="display:flex;gap:6px;margin-bottom:6px"><input type="text" id="t3-t${i}" placeholder="Task ${have+i+1}" style="flex:1;min-width:0;margin:0"><select id="t3-m${i}" style="flex:0 0 76px;margin:0">${opt}</select></div>`).join('');
+  return `<div style="margin:8px 0 8px;padding:10px 12px;border:1px solid var(--border);border-radius:12px">
+    <div style="font-size:13px;font-weight:700;color:#7aa2f7">🎯 ${have?'Add '+n+' more':'Your 3 tasks'} for ${date===tk()?'today':fmtDueDate(date)}?</div>
+    <div style="font-size:11px;color:var(--muted);line-height:1.5;margin:2px 0 8px">Type them with an estimate — they get a time slot, and tomorrow's plan is pre-drafted from them.</div>
+    ${rows}<div style="display:flex;gap:8px"><button class="plan-btn pri" style="flex:1" onclick="planTop3Save('${date}')">✓ Save</button><button class="plan-btn" style="flex:1" onclick="planSuggest('${date}')">✨ Suggest for me</button></div></div>`;
+}
+function planTop3Save(date){
+  if(!S.plan)S.plan=[];
+  const items=[0,1,2].map(i=>({t:(document.getElementById('t3-t'+i)?.value||'').trim(),m:parseInt(document.getElementById('t3-m'+i)?.value)||60,has:!!document.getElementById('t3-t'+i)})).filter(x=>x.has&&x.t);
+  if(!items.length){alert('Type at least one task first.');return;}
+  const pk=planPeakWindow(),placed=liveItems(S.plan).filter(b=>b.date===date).map(b=>({pStart:b.pStart,pMin:b.pMin}));
+  let pref=pk?pk.start*60:10*60;
+  if(date===tk())pref=Math.max(pref,Math.ceil(tsToMytMin(Date.now())/15)*15);
+  items.forEach(x=>{
+    const st=planFit(placed,pref,x.m);
+    const b={id:uid(),gcalP:null,gcalA:null,deleted:false,created:new Date().toISOString(),title:x.t,cat:'work',sub:'',projId:null,ptype:'',wtype:'design',date,pStart:min2hm(st),pMin:x.m,aStart:null,aEnd:null,aMin:null,wasted:0,paused:0,urgent:false};
+    S.plan.push(b);touchP(b);placed.push({pStart:b.pStart,pMin:b.pMin});pref=st+x.m+15;
+    if(S.gcalAuto)gcalPushBlock(b).catch(e=>console.warn('gcal',e));
+  });
+  planNextDayDraft(date);
+  plannerChanged();
 }
 
 // ---------- Add / edit block ----------
@@ -3003,6 +3169,7 @@ function savePlanBlock(id){
   let b=id?S.plan.find(x=>x.id===id):null;
   if(b)Object.assign(b,f);
   else{b={id:uid(),gcalP:null,gcalA:null,deleted:false,created:new Date().toISOString(),...f};S.plan.push(b);}
+  if(b.draft)b.draft=false;   // saving an edited suggestion means you accept it
   touchP(b);
   closeModal();plannerChanged();
   if(S.gcalAuto)gcalPushBlock(b).catch(e=>console.warn('gcal',e));
@@ -3225,7 +3392,7 @@ function downloadIcs(date){
   const esc=s=>String(s).replace(/\\/g,'\\\\').replace(/[,;]/g,m=>'\\'+m).replace(/\n/g,'\\n');
   const L=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//OWLF//Plan vs Actual//EN','CALSCALE:GREGORIAN'];
   const stamp=_icsT(Date.now());
-  liveItems(S.plan).filter(b=>b.date===date).forEach(b=>{
+  liveItems(S.plan).filter(b=>b.date===date&&!b.draft).forEach(b=>{
     const ev=(actual)=>{const[s,e]=blockRange(b,actual);L.push('BEGIN:VEVENT','UID:'+b.id+(actual?'-a':'-p')+'@owlf','DTSTAMP:'+stamp,'DTSTART:'+_icsT(s),'DTEND:'+_icsT(e),'SUMMARY:'+esc((actual?'✅ ':'📋 ')+b.title+(actual?' (actual)':'')),'DESCRIPTION:'+esc(gcalDesc(b,actual)),'END:VEVENT');};
     ev(false);if(b.aStart&&b.aEnd&&b.aMin!=null)ev(true);
   });
@@ -3280,7 +3447,7 @@ async function gcalDeleteBlock(b){
   for(const k of['gcalP','gcalA'])if(b[k]){try{await gcalReq('DELETE','calendars/primary/events/'+b[k]);}catch(e){}}
 }
 async function gcalPushDay(){
-  const date=pDate(),bs=liveItems(S.plan).filter(b=>b.date===date);
+  const date=pDate(),bs=liveItems(S.plan).filter(b=>b.date===date&&!b.draft);
   if(!gcalToken()){alert('Calendar session expired — tap Connect again.');return;}
   const btn=document.getElementById('gcal-push-btn');if(btn){btn.disabled=true;btn.textContent='Syncing…';}
   try{for(const b of bs)await gcalPushBlock(b);alert('Synced '+bs.length+' block(s) to Google Calendar.');}
@@ -3289,7 +3456,7 @@ async function gcalPushDay(){
 }
 function gcalAutoToggle(){S.gcalAuto=!!document.getElementById('gcal-auto').checked;save();}
 function showCalModal(){
-  const date=pDate(),bs=liveItems(S.plan).filter(b=>b.date===date).sort((a,b)=>(hm2min(a.pStart)||0)-(hm2min(b.pStart)||0));
+  const date=pDate(),bs=liveItems(S.plan).filter(b=>b.date===date&&!b.draft).sort((a,b)=>(hm2min(a.pStart)||0)-(hm2min(b.pStart)||0));
   const on=!!gcalToken();
   const links=bs.map(b=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border);font-size:13px"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${b.pStart} ${escapeHtml(b.title)}</span><span style="flex-shrink:0"><a href="${gcalLink(b,false)}" target="_blank" rel="noopener" style="color:var(--work);font-weight:700;margin-right:10px">Plan</a>${b.aStart&&b.aEnd&&b.aMin!=null?`<a href="${gcalLink(b,true)}" target="_blank" rel="noopener" style="color:var(--work);font-weight:700">Actual</a>`:''}</span></div>`).join('')||'<div style="font-size:12px;color:var(--muted);padding:6px 0">No blocks on this day yet.</div>';
   showModal(`<h3 style="color:var(--work)">📅 Google Calendar</h3>
@@ -3310,7 +3477,7 @@ const AppN=NATIVE?Capacitor.registerPlugin('App'):null;
 let _nsSig='',_alSig='',_testAlarm=null;
 function nextPlanText(){
   const today=tk(),now=tsToMytMin(Date.now());
-  const b=liveItems(S.plan).filter(x=>x.date===today&&x.aMin==null&&!x.aStart&&(hm2min(x.pStart)||0)>=now-15)
+  const b=liveItems(S.plan).filter(x=>!x.draft&&x.date===today&&x.aMin==null&&!x.aStart&&(hm2min(x.pStart)||0)>=now-15)
     .sort((a,c)=>hm2min(a.pStart)-hm2min(c.pStart))[0];
   return b?b.pStart+' '+b.title:'';
 }
@@ -3340,7 +3507,7 @@ function scheduleNativeAlarms(force){
       list.push({id:'todo:'+t.id+':'+t.due,title:t.text,body:'To-do reminder'+(t.repeat?' · '+todoRepeatText(t.repeat):''),at,kind:'todo',ref:t.id});
     });
     liveItems(S.plan).forEach(b=>{
-      if(!b.alarm||b.aMin!=null||b.aStart)return;   // only blocks whose 🔔 is switched on
+      if(b.draft||!b.alarm||b.aMin!=null||b.aStart)return;   // only confirmed blocks whose 🔔 is switched on
       const at=blockUtcMs(b.date,b.pStart);
       if(at<=now||at>now+3*864e5)return;
       list.push({id:'plan:'+b.id+':'+b.date+b.pStart,title:b.title,body:'Planned block · '+fmt(b.pMin)+' · starts now',at,kind:'plan',ref:b.id});
@@ -5832,9 +5999,10 @@ function planIcon(b){
 let _planInit=false,_histN=7,_histOpen={};
 function planPageShow(){
   if(!_planInit){_planInit=true;if(tsToMytMin(Date.now())>=17*60)planDate=addDaysKey(tk(),1);}
+  planAutoDraft();
   renderPlanCard(true);renderPlanExtras();
 }
-function planGo(delta){planDate=delta===0?null:addDaysKey(tk(),delta);renderPlanCard(true);renderPlanExtras();}
+function planGo(delta){planDate=delta===0?null:addDaysKey(tk(),delta);planAutoDraft();renderPlanCard(true);renderPlanExtras();}
 function renderPlanQuick(){
   const el=document.getElementById('plan-quick');if(!el)return;
   const d=pDate(),t=tk();
@@ -5843,7 +6011,7 @@ function renderPlanQuick(){
     return `<button class="plan-chip" style="flex:1 0 0;min-width:0;margin:0;padding:6px 0;line-height:1.15;${on?'background:#7aa2f7;color:#0b1020;border-color:#7aa2f7;font-weight:700':(n===0?'border-color:#7aa2f7':'')}" onclick="planGo(${n})"><div style="font-size:9px">${DOW_SHORT[dt.getUTCDay()]}</div><div style="font-size:14px">${dt.getUTCDate()}</div></button>`;}).join('');
 }
 function renderPlanHeader(){
-  const bs=liveItems(S.plan).filter(b=>b.date===pDate());
+  const bs=liveItems(S.plan).filter(b=>b.date===pDate()&&!b.draft);
   const by={work:0,life:0,exercise:0};bs.forEach(b=>{by[planCat(b)]+=b.pMin;});
   const tot=by.work+by.life+by.exercise;
   const n=document.getElementById('plan-load-num'),s=document.getElementById('plan-load-sub');
@@ -5934,7 +6102,7 @@ function renderWorkNext(){
   const c=document.getElementById('work-next-card'),body=document.getElementById('work-next-body');if(!c||!body)return;
   const today=tk(),now=tsToMytMin(Date.now());
   const running=Object.keys(S.active||{}).some(k=>(k.startsWith('w_')||k.startsWith('wp_'))&&S.active[k]&&S.active[k].planId);
-  const cand=liveItems(S.plan).filter(b=>b.date===today&&isWorkB(b)&&b.aMin==null&&!b.aStart).sort((a,b)=>(hm2min(a.pStart)||0)-(hm2min(b.pStart)||0));
+  const cand=liveItems(S.plan).filter(b=>!b.draft&&b.date===today&&isWorkB(b)&&b.aMin==null&&!b.aStart).sort((a,b)=>(hm2min(a.pStart)||0)-(hm2min(b.pStart)||0));
   const nb=cand.find(b=>(hm2min(b.pStart)||0)+b.pMin>now)||cand[0];
   if(!nb||running){c.style.display='none';return;}
   c.style.display='';
@@ -5942,9 +6110,9 @@ function renderWorkNext(){
 }
 // ----- copy / carry over / quick actions -----
 function planCopyFrom(src,date,onlyUnfinished){
-  const bs=liveItems(S.plan).filter(b=>b.date===src&&!b.urgent&&(!onlyUnfinished||b.aMin==null));
+  const bs=liveItems(S.plan).filter(b=>b.date===src&&!b.draft&&!b.urgent&&(!onlyUnfinished||b.aMin==null));
   if(!bs.length){alert('Nothing to copy from that day.');return;}
-  const exist=liveItems(S.plan).filter(b=>b.date===date).length;
+  const exist=liveItems(S.plan).filter(b=>b.date===date&&!b.draft).length;
   if(exist&&!confirm(fmtDueDate(date)+' already has '+exist+' block(s). Add '+bs.length+' more?'))return;
   if(!S.plan)S.plan=[];
   bs.forEach(o=>{const n={id:uid(),gcalP:null,gcalA:null,deleted:false,created:new Date().toISOString(),title:o.title,cat:planCat(o),sub:o.sub||'',projId:o.projId||null,ptype:o.ptype||'',wtype:o.wtype||'design',date,pStart:o.pStart,pMin:o.pMin,aStart:null,aEnd:null,aMin:null,wasted:0,paused:0,urgent:false,alarm:!!o.alarm};S.plan.push(n);touchP(n);});
@@ -6081,14 +6249,14 @@ const planHistKeys=n=>Array.from({length:n},(_,i)=>addDaysKey(tk(),-i));
 const workMinOfDay=d=>d?((d.design||0)+(d.games||0)+(d.clients||0)):0;
 function planInsights(date){
   const out=[],today=tk();
-  const blocks=liveItems(S.plan).filter(b=>b.date===date).sort((a,b)=>(hm2min(a.pStart)||0)-(hm2min(b.pStart)||0));
+  const blocks=liveItems(S.plan).filter(b=>b.date===date&&!b.draft).sort((a,b)=>(hm2min(a.pStart)||0)-(hm2min(b.pStart)||0));
   const wk=blocks.filter(isWorkB),target=S.workMin||180;
   const workP=wk.filter(b=>!b.urgent).reduce((s,b)=>s+b.pMin,0),totalP=blocks.reduce((s,b)=>s+b.pMin,0);
   const add=(sev,ico,t,d,act)=>out.push({sev,ico,t,d,act});
   const q=v=>escapeHtml(JSON.stringify(v));
   const past=planHistKeys(15).slice(1);
   // history: completion & urgent load
-  const pastBlocks=k=>liveItems(S.plan).filter(b=>b.date===k);
+  const pastBlocks=k=>liveItems(S.plan).filter(b=>b.date===k&&!b.draft);
   let pn=0,pd=0;past.slice(0,7).forEach(k=>pastBlocks(k).filter(b=>!b.urgent).forEach(b=>{pn++;if(b.aMin!=null)pd++;}));
   const rate=pn>=5?pd/pn:null;
   let urgMin=0,actDays=0;past.slice(0,14).forEach(k=>{const bs=pastBlocks(k);if(bs.some(b=>b.aMin!=null)||workMinOfDay(S.daily[k])>0)actDays++;bs.filter(b=>b.urgent&&b.aMin!=null&&isWorkB(b)).forEach(b=>{urgMin+=b.aMin;});});
@@ -6110,7 +6278,7 @@ function planInsights(date){
     add('tip','🎯','Work plan is short of your daily target',`You planned ${fmt(workP)} and the target is ${fmt(target)}. A ${fmt(need)} focus block fits at ${min2hm(st)}.`,['＋ Add focus block',`planQuickAdd(${q(date)},'work','','${min2hm(st)}',${need},'Focus block')`]);
   }
   // 5. carry-over from the day before
-  const prev=addDaysKey(date,-1),unf=liveItems(S.plan).filter(b=>b.date===prev&&!b.urgent&&b.aMin==null&&prev<=today);
+  const prev=addDaysKey(date,-1),unf=liveItems(S.plan).filter(b=>!b.draft&&b.date===prev&&!b.urgent&&b.aMin==null&&prev<=today);
   if(unf.length&&date>prev)add('tip','↪️',unf.length+' block'+(unf.length>1?'s':'')+' from '+fmtDueDate(prev)+' not done',unf.slice(0,3).map(b=>escapeHtml(b.title)).join(', ')+(unf.length>3?' …':'')+'. Move them here or drop them on purpose.',['Carry over',`planCopyFrom(${q(prev)},${q(date)},true)`]);
   // 6. completion rate
   if(rate!==null&&rate<0.7)add('tip','📉','You finish '+Math.round(rate*100)+'% of what you plan',`Over the last 7 days ${pd} of ${pn} planned blocks got done. Plan ~${Math.round((1-rate)*100)}% less, or give blocks more room — it beats carrying things over daily.`);
@@ -6393,7 +6561,7 @@ let _pcYM=null;
 function showPlanCal(ym){
   const sel=pDate(),t=tk();_pcYM=ym||sel.slice(0,7);
   const [y,m]=_pcYM.split('-').map(Number),lead=(new Date(Date.UTC(y,m-1,1)).getUTCDay()+6)%7,dim=new Date(Date.UTC(y,m,0)).getUTCDate();
-  const has=new Set(liveItems(S.plan).map(b=>b.date));
+  const has=new Set(liveItems(S.plan).filter(b=>!b.draft).map(b=>b.date));
   let c='';for(let i=0;i<lead;i++)c+='<div></div>';
   for(let d=1;d<=dim;d++){const k=`${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`,on=k===sel;
     c+=`<button onclick="planPick('${k}')" style="padding:8px 0;border-radius:10px;border:1px solid ${on?'#7aa2f7':(k===t?'#7aa2f7':'transparent')};background:${on?'#7aa2f7':'transparent'};color:${on?'#0b1020':'var(--text)'};font:inherit;font-weight:${on?700:500};cursor:pointer"><div>${d}</div><div style="height:5px;font-size:7px;line-height:5px;color:${on?'#0b1020':'#7aa2f7'}">${has.has(k)?'●':''}</div></button>`;}
@@ -6404,7 +6572,7 @@ function showPlanCal(ym){
   <div style="display:flex;gap:8px;margin-top:12px"><button class="plan-btn" onclick="planPick('${t}')">Today</button><button class="plan-btn" onclick="closeModal()">Close</button></div>`);
 }
 function planCalMove(n){const [y,m]=_pcYM.split('-').map(Number),d=new Date(Date.UTC(y,m-1+n,1));showPlanCal(d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0'));}
-function planPick(k){planDate=k===tk()?null:k;_pcYM=null;closeModal();renderPlanCard(true);renderPlanExtras();}
+function planPick(k){planDate=k===tk()?null:k;_pcYM=null;closeModal();planAutoDraft();renderPlanCard(true);renderPlanExtras();}
 function planRecommend(b,idx,others){
   const prev=others[idx-1],next=others[idx],dur=b.pMin;
   const s=prev?(hm2min(prev.pStart)||0)+prev.pMin:(next?Math.max(300,(hm2min(next.pStart)||0)-dur):(hm2min(b.pStart)||0));

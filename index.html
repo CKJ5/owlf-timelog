@@ -1423,6 +1423,7 @@ function installPWA(){
         <button class="plan-btn" onclick="showProjectsModal()">📁 Projects</button>
         <button class="plan-btn" onclick="showCalModal()">📅</button>
         <button class="plan-btn" onclick="showPhoneModal()">📱 Wake/sleep</button>
+        <button class="plan-btn" onclick="showWeekReview()">📊 Week review</button>
         </div>
       </div>
     </div>
@@ -2794,6 +2795,33 @@ function planFreeSlot(id){
   s=Math.ceil(s/5)*5;
   if(s+b.pMin>we){alert('No free slot left today for '+fmt(b.pMin)+'.');return;}
   planMoveAsk(id,s);
+}
+function planReview(){
+  const t=tk(),from=addDaysKey(t,-6),nowM=tsToMytMin(Date.now());
+  const bs=liveItems(S.plan).filter(b=>b.date>=from&&b.date<=t&&(b.date<t||(hm2min(b.pStart)||0)+b.pMin<=nowM||b.aMin!=null));
+  const done=bs.filter(b=>b.aMin!=null),miss=bs.filter(b=>b.aMin==null);
+  const cat={};bs.forEach(b=>{const c=planCat(b);(cat[c]=cat[c]||{n:0,d:0});cat[c].n++;if(b.aMin!=null)cat[c].d++;});
+  const tips=[],ttl={};miss.forEach(b=>{const k=b.title.trim().toLowerCase();(ttl[k]=ttl[k]||{t:b.title,n:0}).n++;});
+  const skip=Object.values(ttl).sort((a,b)=>b.n-a.n).filter(x=>x.n>=2).slice(0,3);
+  if(skip.length)tips.push('Often skipped: '+skip.map(x=>`${x.t} (${x.n}×)`).join(', ')+'. Move them to a time you actually have energy, or shorten them.');
+  const bk=[['morning',0,720],['afternoon',720,1080],['evening',1080,1441]].map(([n,a,e])=>{const x=bs.filter(b=>{const s=hm2min(b.pStart)||0;return s>=a&&s<e;});return{n,tot:x.length,m:x.filter(b=>b.aMin==null).length};}).filter(x=>x.tot>=3).sort((a,b)=>b.m/b.tot-a.m/a.tot)[0];
+  if(bk&&bk.m/bk.tot>=0.5)tips.push(`You miss ${Math.round(bk.m/bk.tot*100)}% of ${bk.n} blocks. Plan fewer things then.`);
+  const late=done.filter(b=>b.aStart).map(b=>(hm2min(b.aStart)||0)-(hm2min(b.pStart)||0));
+  if(late.length>=3){const av=Math.round(late.reduce((a,b)=>a+b,0)/late.length);if(av>=10)tips.push(`You start about ${av} min late on average. Shift your template later, or add a buffer between blocks.`);}
+  const wk=done.filter(b=>isWorkB(b)),pm=wk.reduce((a,b)=>a+b.pMin,0),am=wk.reduce((a,b)=>a+b.aMin,0);
+  if(wk.length>=3&&pm>0&&am/pm>=1.2)tips.push(`Work blocks take ${Math.round((am/pm-1)*100)}% longer than planned. Estimate longer.`);
+  return{total:bs.length,done:done.length,planned:bs.reduce((a,b)=>a+b.pMin,0),actual:done.reduce((a,b)=>a+b.aMin,0),cat,tips};
+}
+function showWeekReview(){
+  const r=planReview();
+  if(!r.total){showModal('<h3 style="color:#7aa2f7">📊 Week review</h3><p style="font-size:13px;color:var(--muted)">No plan blocks in the last 7 days yet.</p><div class="mbtns"><button class="bcanc" onclick="closeModal()">Close</button></div>');return;}
+  const pct=Math.round(r.done/r.total*100),names={work:'Work',life:'Life',exercise:'Gym'};
+  const cats=Object.keys(r.cat).map(c=>`<div style="display:flex;justify-content:space-between;font-size:13px;padding:4px 0"><span style="color:${PL_COL[c]}">${names[c]||c}</span><span>${r.cat[c].d}/${r.cat[c].n} done</span></div>`).join('');
+  showModal(`<h3 style="color:#7aa2f7">📊 Last 7 days</h3>
+  <div class="sr3" style="margin:8px 0 10px"><div class="sbox"><div class="snum" style="color:#7aa2f7">${pct}%</div><div class="slbl">Done</div></div><div class="sbox"><div class="snum" style="color:#7aa2f7">${fmt(r.planned)}</div><div class="slbl">Planned</div></div><div class="sbox"><div class="snum" style="color:#7aa2f7">${fmt(r.actual)}</div><div class="slbl">Tracked</div></div></div>
+  ${cats}
+  ${r.tips.length?`<div style="margin-top:10px;font-size:13px;line-height:1.5">${r.tips.map(x=>`<div style="padding:6px 0;border-top:1px solid var(--border)">💡 ${escapeHtml(x)}</div>`).join('')}</div>`:'<div style="margin-top:10px;font-size:13px;color:#3fa66b">✓ No clear problem patterns. Nice.</div>'}
+  <div class="mbtns" style="margin-top:12px"><button class="bcanc" onclick="closeModal()">Close</button></div>`);
 }
 const PLAN_ADD='<button class="ai-add-btn plan-add" style="margin-top:10px" onclick="showPlanModal()" aria-label="Add block">+</button>';
 function renderPlanCard(force){
@@ -4232,6 +4260,31 @@ function wkStats(w){
   (w.exercises||[]).forEach(en=>(en.sets||[]).forEach(s=>{if(!s.done)return;if(s.type!=='W'){sets++;vol+=(s.w||0)*(s.r||0);}}));
   return{sets,vol};
 }
+function wkSummaryData(w){
+  const st=wkStats(w),dur=Math.max(1,Math.round(((w.end||Date.now())-w.start)/60000));
+  let cur=0,prv=0;const rows=[],prs=[];
+  const top=a=>a.reduce((m,x)=>(!m||(x.w||0)>(m.w||0)||((x.w||0)===(m.w||0)&&(x.r||0)>(m.r||0)))?x:m,null);
+  const e1=s=>(s.w||0)*(1+(s.r||0)/30),vol=a=>a.reduce((n,s)=>n+(s.w||0)*(s.r||0),0);
+  (w.exercises||[]).forEach(en=>{
+    const lib=exById(en.exId)||{name:'?',kind:'wr'},work=en.sets.filter(s=>s.done&&s.type!=='W');
+    if(!work.length)return;
+    const pv=exSessions(en.exId,w.id)[0],pw=pv?pv.sets.filter(s=>s.type!=='W'):[];
+    const t=top(work),pt=pw.length?top(pw):null;
+    if(pt){cur+=vol(work);prv+=vol(pw);}
+    rows.push({name:lib.name,kind:lib.kind,t,pt,dir:pt?(e1(t)>e1(pt)+0.01?1:(e1(t)<e1(pt)-0.01?-1:0)):0});
+    if(work.some(s=>s.pr&&s.pr.length))prs.push(lib.name);
+  });
+  return{st,dur,rows,prs,delta:prv>0?Math.round((cur-prv)/prv*100):null};
+}
+function wkSummaryModal(d){
+  const rows=d.rows.map(r=>`<div style="display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--border);font-size:13px"><span style="min-width:0;word-break:break-word">${escapeHtml(r.name)}</span><span style="white-space:nowrap"><b>${fmtSet(r.t,r.kind)}</b> ${r.pt?`<span style="color:${r.dir>0?'#3fa66b':r.dir<0?'#e0524d':'var(--muted)'}">${r.dir>0?'↑':r.dir<0?'↓':'＝'}</span> <span style="font-size:11px;color:var(--muted)">was ${fmtSet(r.pt,r.kind)}</span>`:'<span style="font-size:11px;color:var(--muted)">first time</span>'}</span></div>`).join('');
+  showModal(`<h3 style="color:var(--ex)">💪 Workout done</h3>
+  <div class="sr3" style="margin:8px 0 10px"><div class="sbox"><div class="snum" style="color:var(--ex)">${fmt(d.dur)}</div><div class="slbl">Time</div></div><div class="sbox"><div class="snum" style="color:var(--ex)">${d.st.sets}</div><div class="slbl">Sets</div></div><div class="sbox"><div class="snum" style="color:var(--ex)">${fmtW(d.st.vol)}</div><div class="slbl">Volume (${wUnit()})</div></div></div>
+  ${d.delta!=null?`<div style="font-size:13px;font-weight:700;margin-bottom:6px;color:${d.delta>=0?'#3fa66b':'#e0a030'}">${d.delta>=0?'▲ +':'▼ '}${d.delta}% volume vs last time</div>`:''}
+  ${d.prs.length?`<div style="font-size:13px;margin-bottom:6px">🏆 New record: ${d.prs.map(escapeHtml).join(', ')}</div>`:''}
+  <div style="max-height:40vh;overflow:auto">${rows}</div>
+  <div class="mbtns" style="margin-top:12px"><button class="bconf" style="background:var(--ex);color:#001a19" onclick="closeModal()">Close</button></div>`);
+}
 function wkFinish(){
   const w=activeWorkout();if(!w)return;
   const st=wkStats(w),dur=Math.round((Date.now()-w.start)/60000);
@@ -4253,6 +4306,7 @@ function wkFinishConfirm(){
   const saveRou=document.getElementById('wk-saverou')?.checked;
   w.exercises=(w.exercises||[]).map(en=>({...en,sets:en.sets.filter(s=>s.done)})).filter(en=>en.sets.length);
   w.name=name;w.end=Date.now();
+  const _sum=wkSummaryData(w);
   if(saveRou){
     if(!S.routines)S.routines=[];
     S.routines.push({id:uid(),name:name||'Routine '+fmtDueDate(w.date),items:w.exercises.map(en=>({exId:en.exId,sets:Math.max(1,en.sets.filter(s=>s.type!=='W').length)})),deleted:false,created:new Date().toISOString(),updated:Date.now()});
@@ -4261,6 +4315,7 @@ function wkFinishConfirm(){
   _rest=null;clearNotif('owlf-rest');wkSave(w,true);
   closeModal();closeWorkoutView();updateExUI();updateActiveNotifications();
   toast('✅ Workout saved',name||'Workout',fmt(Math.round((w.end-w.start)/60000))+' · '+wkStats(w).sets+' sets');
+  setTimeout(()=>wkSummaryModal(_sum),350);
 }
 function wkCancel(){showModal(`<h3 style="color:#e0524d">Discard workout?</h3><p style="font-size:13px;color:var(--muted);margin-bottom:12px">Everything logged in this workout will be removed.</p><div class="mbtns"><button class="bcanc" onclick="closeModal()">Keep</button><button class="bconf" style="background:#e0524d" onclick="wkCancelConfirm()">Discard</button></div>`,null);}
 function wkCancelConfirm(){
@@ -6466,6 +6521,23 @@ function phAnalyze(ev,from,to){
   }
   return days;
 }
+function phAutoOn(){try{return localStorage.getItem('owlf_phone_autofill')!=='0';}catch(e){return true;}}
+function phFillLife(days){
+  if(!phAutoOn())return;
+  let ch=false;const hm=m=>min2hm(((Math.round(m)%1440)+1440)%1440);
+  Object.keys(days).sort().forEach(k=>{
+    const v=days[k],d=ensureDay(k);if(!d)return;
+    if(v.sleep!=null&&v.sleep>=1080&&!d.sleepTime){d.sleepTime=hm(v.sleep);ch=true;}
+    if(v.wake!=null&&v.wake>=0&&v.wake<=840&&!d.wakeTime){d.wakeTime=hm(v.wake);ch=true;}
+  });
+  Object.keys(days).sort().forEach(k=>{
+    const d=S.daily[k];if(!d||!d.wakeTime||d.sleepHours)return;
+    const p=S.daily[addDaysKey(k,-1)];if(!p||!p.sleepTime)return;
+    const a=parseHM(p.sleepTime),b=parseHM(d.wakeTime);let s=toMin(a.h,a.m),w=toMin(b.h,b.m);if(w<=s)w+=1440;
+    const hrs=(w-s)/60;if(hrs>0&&hrs<20){d.sleepHours=Math.round(hrs*10)/10;ch=true;}
+  });
+  if(ch){save();try{calcSleepStreak();updateLifeUI();}catch(e){}}
+}
 async function phRefresh(){
   if(!OwlfN)return null;
   try{
@@ -6474,6 +6546,7 @@ async function phRefresh(){
     const r=await OwlfN.screenEvents({from,to:now});
     const days=phAnalyze(r.events||[],from,now);
     localStorage.setItem(PH_KEY,JSON.stringify({days,at:now}));
+    try{phFillLife(days);}catch(e){console.warn('life autofill',e);}
     try{renderPlanHeader();}catch(e){}
     return{granted:true,days};
   }catch(e){console.warn('phone use',e);return{granted:false,error:String((e&&e.message)||e)};}
@@ -6490,7 +6563,7 @@ async function showPhoneModal(){
   const t=tk(),f=m=>m==null?'—':min2hm(((Math.round(m)%1440)+1440)%1440);
   const rows=[0,-1,-2,-3].map(i=>{const k=addDaysKey(t,i),d=r.days[k]||{},dt=new Date(k+'T00:00:00Z');
     return `<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);font-size:13px"><span>${DOW_SHORT[dt.getUTCDay()]} ${dt.getUTCDate()}</span><span>woke <b>${f(d.wake)}</b> · slept <b>${f(d.sleep)}</b></span></div>`;}).join('');
-  showModal(H(`<p style="font-size:12px;color:var(--muted);line-height:1.5">Wake = first screen session with 2+ min of real use (alarm and reminder time ignored). Sleep = screen-off at the end of your last session before the long overnight gap. “Slept” is shown on the day you went to bed.</p>${rows}<p style="font-size:11px;color:var(--muted);margin-top:8px">Free time on the Plan tab uses these; days without data use 06:00–24:00.</p><div style="display:flex;gap:8px;margin-top:10px"><button class="plan-btn" onclick="showPhoneModal()">Refresh</button><button class="plan-btn" onclick="closeModal()">Close</button></div>`));
+  showModal(H(`<p style="font-size:12px;color:var(--muted);line-height:1.5">Wake = first screen session with 2+ min of real use (alarm and reminder time ignored). Sleep = screen-off at the end of your last session before the long overnight gap. “Slept” is shown on the day you went to bed.</p>${rows}<p style="font-size:11px;color:var(--muted);margin-top:8px">Free time on the Plan tab uses these; days without data use 06:00–24:00.</p><label style="display:flex;align-items:center;justify-content:space-between;font-size:13px;margin-top:10px">Auto-fill Life page (only empty days)<input type="checkbox" ${phAutoOn()?'checked':''} onchange="try{localStorage.setItem('owlf_phone_autofill',this.checked?'1':'0')}catch(e){}" style="width:18px;height:18px"></label><div style="display:flex;gap:8px;margin-top:10px"><button class="plan-btn" onclick="showPhoneModal()">Refresh</button><button class="plan-btn" onclick="closeModal()">Close</button></div>`));
 }
 setTimeout(()=>{if(typeof OwlfN!=='undefined'&&OwlfN)phRefresh();},1500);
 

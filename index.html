@@ -948,6 +948,18 @@ body.light .work-chip-btn.act-work{background:rgba(223,182,126,.13);box-shadow:0
 .pk-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 6px;border-bottom:1px solid var(--border);cursor:pointer;border-radius:8px}
 .pk-row.sel{background:color-mix(in srgb,var(--ex) 14%,transparent)}
 .plan-add:hover{border-color:#7aa2f7;color:#7aa2f7}.plan-row{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.t3-card{margin:10px 0 14px;padding:16px;border-radius:18px;background:linear-gradient(145deg,color-mix(in srgb,#7aa2f7 16%,transparent),color-mix(in srgb,#7aa2f7 4%,transparent));border:1px solid color-mix(in srgb,#7aa2f7 26%,transparent)}
+.t3-eyebrow{font-size:10px;font-weight:700;letter-spacing:.14em;color:#7aa2f7}
+.t3-title{font-size:19px;font-weight:700;color:var(--text);margin:3px 0 2px}
+.t3-sub{font-size:11px;color:var(--muted);line-height:1.5;margin-bottom:14px}
+.t3-row{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+.t3-num{width:26px;height:26px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#7aa2f7;background:color-mix(in srgb,#7aa2f7 18%,transparent)}
+.t3-in{flex:1;min-width:0;margin:0;border:1.5px solid transparent;background:var(--bg3);color:var(--text);border-radius:12px;padding:11px 14px;font:inherit;font-size:15px;outline:none}
+.t3-in:focus{border-color:#7aa2f7}
+.t3-sel{flex:0 0 68px;width:68px;margin:0;border:0;background:var(--bg3);color:var(--text);border-radius:999px;padding:10px 6px;font:inherit;font-size:13px;font-weight:700;text-align:center;text-align-last:center;-webkit-appearance:none;appearance:none;cursor:pointer}
+.t3-go{width:100%;margin-top:8px;padding:13px;border:0;border-radius:12px;background:#7aa2f7;color:#0b1020;font:inherit;font-size:15px;font-weight:700;cursor:pointer}
+.t3-ghost{width:100%;margin-top:6px;padding:9px;border:0;background:none;color:#7aa2f7;font:inherit;font-size:13px;font-weight:700;cursor:pointer}
+#modal-overlay{z-index:450}
 .pose.big{width:112px;height:112px}
 details.wk-more>summary{list-style:none}details.wk-more>summary::-webkit-details-marker{display:none}
 @keyframes ckPulse{0%,100%{filter:brightness(1)}50%{filter:brightness(1.3)}}@media(prefers-reduced-motion:reduce){[style*=ckPulse]{animation:none!important}}
@@ -3049,11 +3061,15 @@ function planTop3Card(date,blocks){
   if(date<tk())return'';
   const have=blocks.filter(b=>isWorkB(b)&&!b.urgent).length;if(have>=3)return'';
   const n=3-have,opt=[15,30,45,60,90,120,180].map(m=>`<option value="${m}"${m===60?' selected':''}>${m>=60?(m/60)+'h':m+'m'}</option>`).join('');
-  const rows=Array.from({length:n},(_,i)=>`<div style="display:flex;gap:6px;margin-bottom:6px"><input type="text" id="t3-t${i}" placeholder="Task ${have+i+1}" style="flex:1;min-width:0;margin:0"><select id="t3-m${i}" style="flex:0 0 76px;margin:0">${opt}</select></div>`).join('');
-  return `<div style="margin:8px 0 8px;padding:10px 12px;border:1px solid var(--border);border-radius:12px">
-    <div style="font-size:13px;font-weight:700;color:#7aa2f7">🎯 ${have?'Add '+n+' more':'Your 3 tasks'} for ${date===tk()?'today':fmtDueDate(date)}?</div>
-    <div style="font-size:11px;color:var(--muted);line-height:1.5;margin:2px 0 8px">Type them with an estimate — they get a time slot, and tomorrow's plan is pre-drafted from them.</div>
-    ${rows}<div style="display:flex;gap:8px"><button class="plan-btn pri" style="flex:1" onclick="planTop3Save('${date}')">✓ Save</button><button class="plan-btn" style="flex:1" onclick="planSuggest('${date}')">✨ Suggest for me</button></div></div>`;
+  const rows=Array.from({length:n},(_,i)=>`<div class="t3-row"><span class="t3-num">${have+i+1}</span><input type="text" class="t3-in" id="t3-t${i}" placeholder="Task ${have+i+1}" autocomplete="off"><select class="t3-sel" id="t3-m${i}" aria-label="Estimated time">${opt}</select></div>`).join('');
+  const dots=[0,1,2].map(i=>`<span style="width:7px;height:7px;border-radius:50%;background:${i<have?'#7aa2f7':'color-mix(in srgb,#7aa2f7 25%,transparent)'}"></span>`).join('');
+  return `<div class="t3-card">
+    <div style="display:flex;align-items:center;justify-content:space-between"><div class="t3-eyebrow">${date===tk()?'TODAY’S FOCUS':'FOCUS · '+escapeHtml(fmtDueDate(date)).toUpperCase()}</div><div style="display:flex;gap:4px">${dots}</div></div>
+    <div class="t3-title">${have?'Add '+n+' more':'What are your 3 tasks?'}</div>
+    <div class="t3-sub">Each gets a time slot. Tomorrow’s plan is pre-drafted from them.</div>
+    ${rows}
+    <button class="t3-go" onclick="planTop3Save('${date}')">Plan my day</button>
+    <button class="t3-ghost" onclick="planSuggest('${date}')">✨ Suggest for me</button></div>`;
 }
 function planTop3Save(date){
   if(!S.plan)S.plan=[];

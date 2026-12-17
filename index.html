@@ -1090,6 +1090,7 @@ body.light .work-chip-btn.act-work{background:rgba(223,182,126,.13);box-shadow:0
 .pk-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 6px;border-bottom:1px solid var(--border);cursor:pointer;border-radius:8px}
 .pk-row.sel{background:color-mix(in srgb,var(--ex) 14%,transparent)}
 .plan-add:hover{border-color:#7aa2f7;color:#7aa2f7}.plan-row{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+#page-container{overflow:hidden}
 .t3-card{margin:10px 0 14px;padding:16px;border-radius:18px;background:linear-gradient(145deg,color-mix(in srgb,#7aa2f7 16%,transparent),color-mix(in srgb,#7aa2f7 4%,transparent));border:1px solid color-mix(in srgb,#7aa2f7 26%,transparent)}
 .t3-eyebrow{font-size:10px;font-weight:700;letter-spacing:.14em;color:#7aa2f7}
 .t3-title{font-size:19px;font-weight:700;color:var(--text);margin:3px 0 2px}
@@ -2634,9 +2635,18 @@ let rMode='daily',rSel=tk();
 let rCalMonth=mk(); // month shown in daily calendar (YYYY-MM)
 let rCalYear=yk();  // year shown in monthly/yearly calendar
 
+// Make the document exactly as tall as the visible tab (no empty space under short tabs) and remember each tab's scroll position
+const _pgY={};
+function fitPage(){const c=document.getElementById('page-container');if(!c)return;const p=c.children[curPage];if(p)c.style.height=p.offsetHeight+'px';}
+document.addEventListener('DOMContentLoaded',()=>{
+  try{if(window.ResizeObserver){const ro=new ResizeObserver(fitPage);document.querySelectorAll('#page-container > .page').forEach(p=>ro.observe(p));}}catch(e){}
+  window.addEventListener('resize',fitPage);fitPage();
+});
 function goTab(idx){
+  _pgY[curPage]=window.scrollY;
   curPage=idx;
   container().style.transform=`translateX(-${idx*100/(document.querySelectorAll('#page-container > .page').length||5)}%)`;
+  fitPage();window.scrollTo(0,_pgY[idx]||0);
   document.querySelectorAll('.tab-btn').forEach((b,i)=>b.classList.toggle('active',i===idx));
   updateTopStreak();
   if(idx===0)planPageShow();
@@ -6819,7 +6829,7 @@ function planMoveApply(id,cascade){
   let timer=null,st=null,drop=null;
   const pt=(e,tch)=>tch?(e.touches[0]||e.changedTouches[0]):e;
   const others=()=>[...document.querySelectorAll('#plan-body .plan-row')].filter(r=>r!==st.row);
-  const pg=()=>st.row.closest('.page');
+  const pg=()=>document.scrollingElement;
   function begin(){
     st.on=true;st.css0=st.row.style.cssText;st.sc0=pg()?pg().scrollTop:0;
     st.row.style.cssText+=';position:relative;z-index:60;background:var(--bg3);box-shadow:0 6px 18px rgba(0,0,0,.35);opacity:.92;border-radius:8px';

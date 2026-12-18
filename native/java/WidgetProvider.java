@@ -229,13 +229,9 @@ public class WidgetProvider extends AppWidgetProvider {
             long start = run.optLong("start", System.currentTimeMillis());
             v.setViewVisibility(R.id.w_chrono, View.VISIBLE);
             v.setChronometer(R.id.w_chrono, SystemClock.elapsedRealtime() - (System.currentTimeMillis() - start), null, true);
-            v.setTextViewText(R.id.w_btn1, "■ Stop");
-            v.setOnClickPendingIntent(R.id.w_btn1, Notifs.openApp(c, "stop", run.optString("ref", ""), 24));
         } else {
             v.setViewVisibility(R.id.w_chrono, View.GONE);
             v.setChronometer(R.id.w_chrono, SystemClock.elapsedRealtime(), null, false);
-            v.setTextViewText(R.id.w_btn1, "▶ Work");
-            v.setOnClickPendingIntent(R.id.w_btn1, Notifs.openApp(c, "work", null, 25));
         }
 
         // Free time today (not covered by any block) + work progress
@@ -277,7 +273,6 @@ public class WidgetProvider extends AppWidgetProvider {
         else if (act == null) nextLine = "";
         v.setTextViewText(R.id.w_next, nextLine);
         v.setViewVisibility(R.id.w_next, (compact || nextLine.isEmpty()) ? View.GONE : View.VISIBLE);
-        v.setViewVisibility(R.id.w_btns, compact ? View.GONE : View.VISIBLE);
 
         // Day bar
         float d = c.getResources().getDisplayMetrics().density;
@@ -287,9 +282,6 @@ public class WidgetProvider extends AppWidgetProvider {
         } catch (Exception ignored) {
         }
 
-        v.setOnClickPendingIntent(R.id.w_btn2, Notifs.openApp(c, "workout", null, 26));
-        v.setOnClickPendingIntent(R.id.w_btn3, Notifs.openApp(c, "plan", null, 27));
-        v.setOnClickPendingIntent(R.id.w_btn4, Notifs.openApp(c, "todo", null, 28));
         v.setOnClickPendingIntent(R.id.w_top, Notifs.openApp(c, null, null, 29));
         return v;
     }

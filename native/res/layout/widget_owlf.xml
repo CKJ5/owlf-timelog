@@ -116,31 +116,4 @@
             android:scaleType="fitXY" />
     </LinearLayout>
 
-    <LinearLayout
-        android:id="@+id/w_btns"
-        android:layout_width="match_parent"
-        android:layout_height="40dp"
-        android:layout_marginTop="8dp"
-        android:orientation="horizontal">
-
-        <TextView
-            android:id="@+id/w_btn1"
-            style="@style/OwlfWidgetBtn"
-            android:text="▶ Work" />
-
-        <TextView
-            android:id="@+id/w_btn2"
-            style="@style/OwlfWidgetBtn"
-            android:text="🏋 Workout" />
-
-        <TextView
-            android:id="@+id/w_btn3"
-            style="@style/OwlfWidgetBtn"
-            android:text="📋 Plan" />
-
-        <TextView
-            android:id="@+id/w_btn4"
-            style="@style/OwlfWidgetBtn"
-            android:text="✓ To-do" />
-    </LinearLayout>
 </LinearLayout>
